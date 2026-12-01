@@ -1,0 +1,26 @@
+FETCH "https://quotes.toscrape.com/"
+PAGINATE NEXT "li.next a" MAX 3
+EACH ".quote"
+
+EXTRACT {
+    cita: text FROM ".text" AS STRING,
+    autor: text FROM ".author" AS STRING
+}
+
+DERIVE {
+    autor_limpio: TRIM(autor),
+    longitud: LENGTH(cita)
+}
+
+WHERE cita IS NOT NULL AND autor IS NOT NULL
+GROUP BY autor_limpio AS autor
+
+AGGREGATE {
+    cantidad: COUNT(*),
+    longitud_promedio: AVG(longitud)
+}
+
+SELECT autor, cantidad, longitud_promedio
+ORDER BY cantidad DESC, autor ASC
+
+EXPORT AS JSON TO "paginacion/autores.json";

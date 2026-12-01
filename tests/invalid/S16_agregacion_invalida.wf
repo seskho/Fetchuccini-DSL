@@ -1,0 +1,4 @@
+FETCH "https://example.com"
+EXTRACT { nombre: text FROM "h1" AS STRING }
+AGGREGATE { total: SUM(nombre) }
+EXPORT AS JSON TO "datos.json";

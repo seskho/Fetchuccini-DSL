@@ -1,0 +1,12 @@
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT {
+    categoria: text FROM ".categoria" AS STRING,
+    precio: regex("[0-9.]+") FROM ".price_color" AS NUMBER
+}
+GROUP BY categoria
+AGGREGATE { cantidad: COUNT(*), con_precio: COUNT(precio), promedio: AVG(precio) }
+HAVING cantidad >= 2
+ORDER BY categoria
+EXPORT AS JSON TO "relacional/having.json";
+

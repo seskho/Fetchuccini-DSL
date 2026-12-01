@@ -1,0 +1,4 @@
+FETCH "https://example.com"
+EXTRACT { categoria: text FROM ".categoria" AS STRING }
+GROUP BY categoria, categoria AS otra
+EXPORT AS JSON TO "datos.json";

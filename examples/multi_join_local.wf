@@ -1,0 +1,37 @@
+SOURCE productos {
+    FETCH "https://example.com/productos"
+    EACH ".producto"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        nombre: text FROM ".nombre" AS STRING,
+        categoria: text FROM ".categoria" AS STRING,
+        precio: text FROM ".precio" AS NUMBER
+    }
+}
+
+SOURCE inventario {
+    FETCH "https://example.com/inventario"
+    EACH ".item"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        stock: text FROM ".stock" AS NUMBER,
+        proveedor: text FROM ".proveedor" AS STRING
+    }
+}
+
+SOURCE proveedores {
+    FETCH "https://example.com/proveedores"
+    EACH ".proveedor"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        nombre: text FROM ".nombre" AS STRING,
+        pais: text FROM ".pais" AS STRING
+    }
+}
+
+FROM productos
+LEFT JOIN inventario ON productos.codigo == inventario.codigo
+LEFT JOIN proveedores ON inventario.proveedor == proveedores.codigo
+SELECT productos.nombre AS producto, inventario.stock, proveedores.nombre AS proveedor, proveedores.pais
+EXPORT AS JSON TO "relacional/multi.json";
+

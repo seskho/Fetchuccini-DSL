@@ -1,0 +1,10 @@
+SOURCE datos {
+    FETCH "https://example.com/a"
+    EXTRACT { codigo: text FROM ".codigo" AS STRING }
+}
+SOURCE datos {
+    FETCH "https://example.com/b"
+    EXTRACT { codigo: text FROM ".codigo" AS STRING }
+}
+FROM datos
+EXPORT AS JSON TO "datos.json";

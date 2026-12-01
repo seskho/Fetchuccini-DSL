@@ -1,0 +1,9 @@
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT {
+    categoria: text FROM ".categoria" AS STRING,
+    disponibilidad: text FROM ".availability" AS STRING
+}
+GROUP BY categoria AS seccion, disponibilidad
+EXPORT AS JSON TO "relacional/grupos.json";
+

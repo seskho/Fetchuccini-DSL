@@ -1,0 +1,13 @@
+-- Usar --html tests/fixtures/catalogo_avanzado.html
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT {
+    titulo: text FROM "h3 a" AS STRING,
+    categoria: text FROM ".categoria" AS STRING,
+    enlace: attr("href") FROM "h3 a" AS STRING
+}
+WHERE (categoria IN ("Tecnología", "Historia") AND NOT (titulo CONTAINS "avanzado") AND enlace IS NOT NULL)
+   OR (categoria CONTAINS "Literatura" AND enlace IS NULL AND NOT NOT titulo IS NOT NULL)
+SELECT titulo, enlace
+EXPORT AS JSON TO "avanzados/filtrados.json";
+

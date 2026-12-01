@@ -1,0 +1,21 @@
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT {
+    titulo: attr("title") FROM "h3 a" AS STRING,
+    precio: regex("[0-9.]+") FROM "p.price_color" AS NUMBER,
+    disponibilidad: text FROM ".availability" AS STRING
+}
+DERIVE {
+    titulo_normalizado: UPPER(TRIM(titulo)),
+    precio_redondeado: ROUND(precio, 2),
+    precio_rebajado: ROUND(MUL(precio, 0.90), 2)
+}
+WHERE precio >= 10
+    AND precio <= 40
+    AND NOT (titulo CONTAINS "History")
+    AND titulo IS NOT NULL
+SELECT titulo_normalizado AS titulo, precio_redondeado AS precio, precio_rebajado AS oferta
+ORDER BY oferta ASC
+LIMIT 10 OFFSET 0
+EXPORT AS CSV TO "avanzados/libros_filtrados.csv";
+

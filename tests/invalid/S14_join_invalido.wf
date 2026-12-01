@@ -1,0 +1,11 @@
+SOURCE productos {
+    FETCH "https://example.com/productos"
+    EXTRACT { codigo: text FROM ".codigo" AS STRING }
+}
+SOURCE inventario {
+    FETCH "https://example.com/inventario"
+    EXTRACT { codigo: text FROM ".codigo" AS STRING }
+}
+FROM productos
+JOIN inventario ON productos.codigo != inventario.codigo
+EXPORT AS JSON TO "datos.json";

@@ -10,7 +10,6 @@ from antlr4.error.ErrorListener import ErrorListener
 from src.generated.FetchucciniLexer import FetchucciniLexer
 from src.generated.FetchucciniParser import FetchucciniParser
 from src.ir.models import ExecutionPlan
-from src.ir.plan_builder import build_plan
 from src.semantic.semantic_checker import FetchucciniSemanticChecker
 
 
@@ -48,6 +47,17 @@ class ErrorCollector(ErrorListener):
         self.errors.append(Diagnostic(self.code, self.phase, msg, line, column))
 
 
+def _recursion_failure(parser, tokens):
+    """Controla el límite efectivo de Python sin imponer otra profundidad."""
+    token = parser.getCurrentToken()
+    diagnostic = Diagnostic(
+        "P02", "syntax",
+        "La estructura de la consulta excede la capacidad de anidamiento del analizador.",
+        token.line, token.column,
+    )
+    return CompilationResult(False, "syntax", [diagnostic], tokens=tokens)
+
+
 def compile_source(source: str) -> CompilationResult:
     """Detiene cada fase fallida; solo construye IR tras validación semántica."""
     lexer = FetchucciniLexer(InputStream(source))
@@ -64,16 +74,23 @@ def compile_source(source: str) -> CompilationResult:
     syntax = ErrorCollector("syntax", "P01")
     parser.removeErrorListeners()
     parser.addErrorListener(syntax)
-    tree = parser.program()
+    try:
+        tree = parser.program()
+    except RecursionError:
+        return _recursion_failure(parser, tokens)
     if syntax.errors:
         return CompilationResult(False, "syntax", syntax.errors, tokens=tokens)
 
     checker = FetchucciniSemanticChecker()
-    errors = checker.check(tree)
-    if errors:
-        return CompilationResult(False, "semantic", errors, tokens=tokens,
-                                 symbol_table=checker.symbol_table)
-    return CompilationResult(True, "none", plan=build_plan(tree), tokens=tokens,
+    try:
+        errors = checker.check(tree)
+        if errors:
+            return CompilationResult(False, "semantic", errors, tokens=tokens,
+                                     symbol_table=checker.symbol_table)
+        plan = checker.plan
+    except RecursionError:
+        return _recursion_failure(parser, tokens)
+    return CompilationResult(True, "none", plan=plan, tokens=tokens,
                              symbol_table=checker.symbol_table)
 
 

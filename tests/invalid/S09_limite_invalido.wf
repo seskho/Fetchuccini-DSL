@@ -1,0 +1,5 @@
+FETCH "https://books.toscrape.com/"
+EXTRACT { titulo: text FROM "h1" AS STRING, precio: text FROM ".precio" AS NUMBER }
+LIMIT 2.0
+EXPORT AS JSON TO "datos.json";
+

@@ -1,0 +1,13 @@
+FETCH "https://books.toscrape.com/"
+EACH ".producto"
+EXTRACT { precio: text FROM ".precio" AS NUMBER }
+AGGREGATE {
+    cantidad: COUNT(*),
+    con_precio: COUNT(precio),
+    total: SUM(precio),
+    promedio: AVG(precio),
+    minimo: MIN(precio),
+    maximo: MAX(precio)
+}
+EXPORT AS JSON TO "estadisticas/catalogo.json";
+

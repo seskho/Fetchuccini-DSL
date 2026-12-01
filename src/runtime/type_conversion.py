@@ -1,6 +1,6 @@
 """Conversión numérica explícita y diferida para campos AUTO."""
 
-import math
+from src.builtins import finite_number
 
 from .errors import FetchucciniRuntimeError
 
@@ -8,10 +8,7 @@ from .errors import FetchucciniRuntimeError
 def to_number(value, *, field=None, record_index=None):
     """NUMBER usa float finito; rechaza NaN/Infinity en HTML o comparaciones."""
     try:
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError("valor no finito")
-        return number
+        return finite_number(value)
     except (ValueError, TypeError, OverflowError) as error:
         raise FetchucciniRuntimeError(
             f"El valor {value!r} no puede convertirse a NUMBER finito.",

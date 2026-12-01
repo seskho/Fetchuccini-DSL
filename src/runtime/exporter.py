@@ -8,9 +8,10 @@ import tempfile
 from src.output_paths import resolve_output_path, validate_export_path
 
 from .errors import FetchucciniRuntimeError
+from .projection_engine import output_columns
 
 
-def export_records(plan, records, output_dir=None):
+def export_records(plan, records, output_dir=None, *, columns=None):
     temporary = None
     try:
         validate_export_path(plan.export_path, plan.export_format)
@@ -27,7 +28,7 @@ def export_records(plan, records, output_dir=None):
                 json.dump(records, stream, ensure_ascii=False, indent=2, allow_nan=False)
                 stream.write("\n")
             else:
-                writer = csv.DictWriter(stream, fieldnames=[field.alias for field in plan.fields])
+                writer = csv.DictWriter(stream, fieldnames=output_columns(plan) if columns is None else columns)
                 writer.writeheader()
                 writer.writerows(records)
         destination = resolve_output_path(plan.export_path, output_dir)

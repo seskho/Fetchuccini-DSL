@@ -1,0 +1,6 @@
+SOURCE productos {
+    FETCH "https://example.com/productos"
+    EXTRACT { codigo: text FROM ".codigo" AS STRING }
+}
+FROM inexistente
+EXPORT AS JSON TO "datos.json";
