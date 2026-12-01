@@ -7,59 +7,39 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.compiler import compile_file
+from src.ir.errors import IRValidationError
 from src.ir.serialization import export_plan
-from src.generated.FetchucciniLexer import FetchucciniLexer
+from src.output_paths import resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
-from src.runtime.execution_engine import execute_plan
+from src.workflow import check_distinct_destinations, compile_query, execute_query
 
 
 def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False,
                  tokens: bool = False, html_file=None, output_dir=None,
                  http_client=None, emit_ir=None) -> tuple[bool, str]:
     """Conserva (éxito, fase); los argumentos nuevos son opcionales y nombrados."""
-    result = compile_file(file_path)
-    if tokens or verbose:
-        print("Tokens (línea:columna, tipo, texto):")
-        for token in result.tokens:
-            name = FetchucciniLexer.symbolicNames[token.type]
-            print(f"  {token.line}:{token.column} {name:<15} {token.text!r}")
+    result = compile_query(file_path, tokens=tokens, verbose=verbose)
     if not result.success:
-        for diagnostic in result.diagnostics:
-            print(diagnostic)
         return False, result.phase
 
-    print("[OK] Consulta válida: análisis léxico, sintáctico, semántico y plan intermedio.")
-    if verbose:
-        print(f"Campos: {result.symbol_table.names()}")
-        print(f"Plan: {result.plan!r}")
     if emit_ir is not None:
         try:
+            if execute:
+                destination = resolve_output_path(emit_ir, output_dir)
+                check_distinct_destinations(result.plan, destination, output_dir)
             ir_path = export_plan(result.plan, emit_ir, output_dir)
-        except FetchucciniRuntimeError as error:
+        except (FetchucciniRuntimeError, IRValidationError) as error:
             print(f"[IO02] Error io al exportar IR: {error.message}")
+            return False, "io"
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"[IO02] Error io al exportar IR: {error}")
             return False, "io"
         print(f"IR: {ir_path}")
     if not execute:
         print("Modo validación: no se ejecutó la consulta.")
         return True, "none"
 
-    try:
-        html = Path(html_file).read_text(encoding="utf-8") if html_file else None
-        execution = execute_plan(result.plan, output_dir=output_dir,
-                                 http_client=http_client, html=html)
-    except FetchucciniRuntimeError as error:
-        print(error)
-        return False, "runtime"
-    except (OSError, UnicodeError) as error:
-        print(f"[R_IO] Error runtime al leer HTML local: {error}")
-        return False, "runtime"
-    print(f"[OK] Registros encontrados: {execution.found_count}; "
-          f"conservados tras WHERE: {execution.filtered_count}; "
-          f"descartados: {execution.discarded_count}; "
-          f"exportados: {execution.exported_count}.")
-    print(f"Archivo: {execution.output_path}")
-    return True, "none"
+    return execute_query(result.plan, html_file=html_file, output_dir=output_dir, http_client=http_client)
 
 
 def main(argv=None) -> int:
