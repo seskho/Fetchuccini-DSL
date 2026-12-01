@@ -9,8 +9,31 @@ program
     ;
 
 query
-    : fetchClause eachClause? extractClause deriveClause? whereClause?
+    : (fetchClause eachClause? extractClause | sourceBlock+ fromClause joinClause*)
+      deriveClause? whereClause? groupByClause? aggregateClause? havingClause?
       selectClause? orderByClause? limitClause? exportClause
+    ;
+
+sourceBlock
+    : KW_SOURCE name=ID LBRACE fetchClause eachClause? extractClause RBRACE
+    ;
+
+fromClause
+    : KW_FROM name=ID
+    ;
+
+joinClause
+    : joinType sourceName=ID KW_ON left=fieldReference relOp right=fieldReference
+    ;
+
+joinType
+    : KW_JOIN
+    | KW_INNER KW_JOIN
+    | KW_LEFT KW_JOIN
+    ;
+
+fieldReference
+    : ID (DOT ID)?
     ;
 
 fetchClause
@@ -122,7 +145,7 @@ relOp
     ;
 
 expression
-    : ID        # IdExpr
+    : fieldReference # IdExpr
     | NUMBER    # NumberExpr
     | STRING    # StringExpr
     ;
@@ -132,7 +155,7 @@ selectClause
     ;
 
 selectItem
-    : field=ID (KW_AS alias=ID)?
+    : field=fieldReference (KW_AS alias=ID)?
     ;
 
 orderByClause
@@ -140,7 +163,40 @@ orderByClause
     ;
 
 orderItem
-    : field=ID (KW_ASC | KW_DESC)?
+    : field=fieldReference (KW_ASC | KW_DESC)?
+    ;
+
+groupByClause
+    : KW_GROUP KW_BY groupItem (COMMA groupItem)*
+    ;
+
+groupItem
+    : field=fieldReference (KW_AS alias=ID)?
+    ;
+
+aggregateClause
+    : KW_AGGREGATE LBRACE aggregateDef (COMMA aggregateDef)* RBRACE
+    ;
+
+aggregateDef
+    : alias=ID COLON aggregateCall
+    ;
+
+aggregateCall
+    : aggregateName LPAREN aggregateArgument RPAREN
+    ;
+
+aggregateName
+    : KW_COUNT | KW_SUM | KW_AVG | KW_MIN | KW_MAX
+    ;
+
+aggregateArgument
+    : STAR
+    | fieldReference
+    ;
+
+havingClause
+    : KW_HAVING condition
     ;
 
 limitClause

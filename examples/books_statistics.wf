@@ -1,0 +1,16 @@
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT {
+    titulo: attr("title") FROM "h3 a" AS STRING,
+    precio: regex("[0-9.]+") FROM ".price_color" AS NUMBER
+}
+WHERE precio IS NOT NULL
+AGGREGATE {
+    cantidad: COUNT(*),
+    total: SUM(precio),
+    promedio: AVG(precio),
+    minimo: MIN(precio),
+    maximo: MAX(precio)
+}
+EXPORT AS JSON TO "estadisticas/libros.json";
+

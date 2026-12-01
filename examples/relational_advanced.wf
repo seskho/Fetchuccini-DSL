@@ -1,0 +1,47 @@
+SOURCE productos {
+    FETCH "https://example.com/productos"
+    EACH ".producto"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        nombre: text FROM ".nombre" AS STRING,
+        categoria: text FROM ".categoria" AS STRING,
+        precio: text FROM ".precio" AS NUMBER
+    }
+}
+
+SOURCE inventario {
+    FETCH "https://example.com/inventario"
+    EACH ".item"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        stock: text FROM ".stock" AS NUMBER,
+        proveedor: text FROM ".proveedor" AS STRING
+    }
+}
+
+FROM productos
+LEFT JOIN inventario ON productos.codigo == inventario.codigo
+
+DERIVE {
+    stock_final: COALESCE(inventario.stock, 0),
+    valor: MUL(productos.precio, stock_final)
+}
+
+WHERE productos.precio >= 10
+
+GROUP BY productos.categoria AS categoria
+
+AGGREGATE {
+    registros: COUNT(*),
+    unidades: SUM(stock_final),
+    valor_total: SUM(valor)
+}
+
+HAVING registros >= 2
+
+SELECT categoria, registros, unidades, valor_total
+
+ORDER BY valor_total DESC
+
+EXPORT AS JSON TO "resumen/inventario.json";
+

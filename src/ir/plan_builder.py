@@ -3,9 +3,10 @@
 from src.generated.FetchucciniParser import FetchucciniParser
 from src.generated.FetchucciniParserVisitor import FetchucciniParserVisitor
 from src.ir.models import (
-    AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
+    AggregateCall, AggregateFieldPlan, AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
     FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression, NotExpression,
-    NumberLiteral, OrderItem, OrExpression, ProjectionItem, StringLiteral,
+    GroupKeyPlan, JoinPlan, NumberLiteral, OrderItem, OrExpression, ProjectionItem,
+    QualifiedIdentifier, SourcePlan, StringLiteral,
 )
 from src.literals import decode_string
 from src.processing_validation import parse_row_bound
@@ -37,8 +38,16 @@ class PlanBuilder(FetchucciniParserVisitor):
         select = ctx.selectClause()
         order = ctx.orderByClause()
         limit = ctx.limitClause()
+        fetch = ctx.fetchClause()
+        extract = ctx.extractClause()
+        group = ctx.groupByClause()
+        aggregate = ctx.aggregateClause()
+        having = ctx.havingClause()
         self.locations["plan"] = ctx.start
-        self.locations["plan.source_url"] = ctx.fetchClause().url
+        if fetch:
+            self.locations["plan.source_url"] = fetch.url
+        if ctx.fromClause():
+            self.locations["plan.base_source"] = ctx.fromClause().name
         self.locations["plan.export_path"] = export.path
         self.locations["plan.export_format"] = export.format_().start
         if each:
@@ -48,9 +57,9 @@ class PlanBuilder(FetchucciniParserVisitor):
             if limit.offsetValue:
                 self.locations["plan.offset"] = limit.offsetValue
         return ExecutionPlan(
-            source_url=decode_string(ctx.fetchClause().url.text),
+            source_url=decode_string(fetch.url.text) if fetch else None,
             each_selector=decode_string(each.selector.text) if each else None,
-            fields=tuple(self._visit_at(field, f"plan.fields[{index}]") for index, field in enumerate(ctx.extractClause().fieldList().fieldDef())),
+            fields=tuple(self._visit_at(field, f"plan.fields[{index}]") for index, field in enumerate(extract.fieldList().fieldDef())) if extract else (),
             filter_expression=self._visit_at(where.condition(), "plan.filter_expression") if where else None,
             export_format=export.format_().getText(),
             export_path=decode_string(export.path.text),
@@ -60,7 +69,44 @@ class PlanBuilder(FetchucciniParserVisitor):
             order_by=tuple(self._visit_at(item, f"plan.order_by[{index}]") for index, item in enumerate(order.orderItem())) if order else (),
             limit=self._row_bound(limit.limitValue) if limit else None,
             offset=self._row_bound(limit.offsetValue) if limit and limit.offsetValue else 0,
+            sources=tuple(self._visit_at(source, f"plan.sources[{index}]") for index, source in enumerate(ctx.sourceBlock())),
+            base_source=ctx.fromClause().name.text if ctx.fromClause() else None,
+            joins=tuple(self._visit_at(join, f"plan.joins[{index}]") for index, join in enumerate(ctx.joinClause())),
+            group_by=tuple(self._visit_at(item, f"plan.group_by[{index}]") for index, item in enumerate(group.groupItem())) if group else (),
+            aggregates=tuple(self._visit_at(item, f"plan.aggregates[{index}]") for index, item in enumerate(aggregate.aggregateDef())) if aggregate else (),
+            having_expression=self._visit_at(having.condition(), "plan.having_expression") if having else None,
         )
+
+    def visitSourceBlock(self, ctx):
+        fetch = ctx.fetchClause()
+        each = ctx.eachClause()
+        self.locations[self._path + ".name"] = ctx.name
+        self.locations[self._path + ".source_url"] = fetch.url
+        if each:
+            self.locations[self._path + ".each_selector"] = each.selector
+        return SourcePlan(
+            ctx.name.text, decode_string(fetch.url.text), decode_string(each.selector.text) if each else None,
+            tuple(self._visit_at(field, f"{self._path}.fields[{index}]") for index, field in enumerate(ctx.extractClause().fieldList().fieldDef())),
+            ctx.name.line, ctx.name.column,
+        )
+
+    def visitJoinClause(self, ctx):
+        self.locations[self._path + ".source_name"] = ctx.sourceName
+        self.locations[self._path + ".operator"] = ctx.relOp().start
+        return JoinPlan(
+            "LEFT" if ctx.joinType().KW_LEFT() is not None else "INNER", ctx.sourceName.text,
+            self._visit_at(ctx.left, self._path + ".left_key"),
+            self._visit_at(ctx.right, self._path + ".right_key"),
+            ctx.start.line, ctx.start.column, ctx.relOp().getText(),
+        )
+
+    def visitFieldReference(self, ctx):
+        identifiers = ctx.ID()
+        self.locations[self._path + ".name"] = identifiers[-1].getSymbol()
+        if len(identifiers) == 2:
+            self.locations[self._path + ".source"] = identifiers[0].getSymbol()
+            return QualifiedIdentifier(identifiers[0].getText(), identifiers[1].getText())
+        return Identifier(identifiers[0].getText())
 
     @staticmethod
     def _row_bound(token):
@@ -166,16 +212,41 @@ class PlanBuilder(FetchucciniParserVisitor):
         )
 
     def visitSelectItem(self, ctx):
-        self.locations[self._path + ".source_name"] = ctx.field
-        self.locations[self._path + ".output_name"] = ctx.alias if ctx.alias else ctx.field
-        return ProjectionItem(ctx.field.text, ctx.alias.text if ctx.alias else ctx.field.text, ctx.start.line, ctx.start.column)
+        self.locations[self._path + ".source_name"] = ctx.field.start
+        self.locations[self._path + ".output_name"] = ctx.alias if ctx.alias else ctx.field.stop
+        return ProjectionItem(ctx.field.getText(), ctx.alias.text if ctx.alias else ctx.field.ID()[-1].getText(), ctx.start.line, ctx.start.column)
 
     def visitOrderItem(self, ctx):
-        self.locations[self._path + ".field_name"] = ctx.field
-        return OrderItem(ctx.field.text, "DESC" if ctx.KW_DESC() is not None else "ASC", ctx.start.line, ctx.start.column)
+        self.locations[self._path + ".field_name"] = ctx.field.start
+        return OrderItem(ctx.field.getText(), "DESC" if ctx.KW_DESC() is not None else "ASC", ctx.start.line, ctx.start.column)
+
+    def visitGroupItem(self, ctx):
+        self.locations[self._path + ".output_name"] = ctx.alias if ctx.alias else ctx.field.stop
+        return GroupKeyPlan(
+            self._visit_at(ctx.field, self._path + ".source_reference"),
+            ctx.alias.text if ctx.alias else ctx.field.ID()[-1].getText(), ctx.start.line, ctx.start.column,
+        )
+
+    def visitAggregateDef(self, ctx):
+        self.locations[self._path + ".alias"] = ctx.alias
+        return AggregateFieldPlan(
+            ctx.alias.text, self._visit_at(ctx.aggregateCall(), self._path + ".call"),
+            "AUTO", ctx.alias.line, ctx.alias.column,
+        )
+
+    def visitAggregateCall(self, ctx):
+        argument = ctx.aggregateArgument()
+        self.locations[self._path + ".function_name"] = ctx.aggregateName().start
+        if argument.STAR() is not None:
+            self.locations[self._path + ".count_all"] = argument.STAR().getSymbol()
+            self.locations[self._path + ".argument"] = argument.STAR().getSymbol()
+            reference = None
+        else:
+            reference = self._visit_at(argument.fieldReference(), self._path + ".argument")
+        return AggregateCall(ctx.aggregateName().getText(), reference, argument.STAR() is not None, ctx.start.line, ctx.start.column)
 
     def visitIdExpr(self, ctx):
-        return Identifier(ctx.ID().getText())
+        return self.visit(ctx.fieldReference())
 
     def visitNumberExpr(self, ctx):
         return NumberLiteral(float(ctx.NUMBER().getText()))

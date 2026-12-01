@@ -12,6 +12,12 @@ class Identifier:
 
 
 @dataclass(frozen=True)
+class QualifiedIdentifier:
+    source: str
+    name: str
+
+
+@dataclass(frozen=True)
 class StringLiteral:
     value: str
 
@@ -21,7 +27,8 @@ class NumberLiteral:
     value: float
 
 
-Operand = Union[Identifier, StringLiteral, NumberLiteral]
+FieldReference = Union[Identifier, QualifiedIdentifier]
+Operand = Union[FieldReference, StringLiteral, NumberLiteral]
 
 
 @dataclass(frozen=True)
@@ -126,8 +133,55 @@ class OrderItem:
 
 
 @dataclass(frozen=True)
-class ExecutionPlan:
+class SourcePlan:
+    name: str
     source_url: str
+    each_selector: Optional[str]
+    fields: Tuple[FieldPlan, ...]
+    line: int = 0
+    column: int = 0
+
+
+@dataclass(frozen=True)
+class JoinPlan:
+    join_type: str
+    source_name: str
+    left_key: FieldReference
+    right_key: FieldReference
+    line: int = 0
+    column: int = 0
+    operator: str = "=="
+
+
+@dataclass(frozen=True)
+class GroupKeyPlan:
+    source_reference: FieldReference
+    output_name: str
+    line: int = 0
+    column: int = 0
+
+
+@dataclass(frozen=True)
+class AggregateCall:
+    function_name: str
+    argument: Optional[FieldReference]
+    count_all: bool
+    line: int = 0
+    column: int = 0
+
+
+@dataclass(frozen=True)
+class AggregateFieldPlan:
+    alias: str
+    call: AggregateCall
+    inferred_type: str
+    line: int = 0
+    column: int = 0
+
+
+@dataclass(frozen=True)
+class ExecutionPlan:
+    source_url: Optional[str]
     each_selector: Optional[str]
     fields: Tuple[FieldPlan, ...]
     filter_expression: Optional[FilterExpression]
@@ -140,3 +194,9 @@ class ExecutionPlan:
     limit: Optional[int] = None
     offset: int = 0
     ir_version: Optional[int] = field(default=None, compare=False, repr=False)
+    sources: Tuple[SourcePlan, ...] = ()
+    base_source: Optional[str] = None
+    joins: Tuple[JoinPlan, ...] = ()
+    group_by: Tuple[GroupKeyPlan, ...] = ()
+    aggregates: Tuple[AggregateFieldPlan, ...] = ()
+    having_expression: Optional[FilterExpression] = None

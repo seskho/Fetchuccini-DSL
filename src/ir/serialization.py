@@ -1,4 +1,4 @@
-"""Carga y exportación seguras de FIR v1/v2, con modelos tipados y límites."""
+"""Carga y exportación seguras de FIR v1/v2/v3 con modelos tipados y límites."""
 
 from dataclasses import is_dataclass, replace
 import json
@@ -7,9 +7,10 @@ from pathlib import Path
 
 from src.ir.errors import IRValidationError
 from src.ir.models import (
-    AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
+    AggregateCall, AggregateFieldPlan, AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
     FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression,
-    NotExpression, NumberLiteral, OrderItem, OrExpression, ProjectionItem, StringLiteral,
+    GroupKeyPlan, JoinPlan, NotExpression, NumberLiteral, OrderItem, OrExpression,
+    ProjectionItem, QualifiedIdentifier, SourcePlan, StringLiteral,
 )
 from src.ir.validator import (
     MAX_IR_BYTES, MAX_PLAN_DEPTH, MAX_PLAN_NODES, MAX_NODE_PROPERTIES,
@@ -68,7 +69,7 @@ def _decode_node(node, version):
     name = node["node"]
     if name == "ExecutionPlan":
         extensions = {}
-        if version == 2:
+        if version >= 2:
             extensions = {
                 "derived_fields": tuple(_decode_node(field, version) for field in node["derived_fields"]),
                 "projection": (
@@ -79,6 +80,18 @@ def _decode_node(node, version):
                 "order_by": tuple(_decode_node(item, version) for item in node["order_by"]),
                 "limit": node["limit"], "offset": node["offset"],
             }
+        if version == 3:
+            extensions.update(
+                sources=tuple(_decode_node(source, version) for source in node["sources"]),
+                base_source=node["base_source"],
+                joins=tuple(_decode_node(join, version) for join in node["joins"]),
+                group_by=tuple(_decode_node(key, version) for key in node["group_by"]),
+                aggregates=tuple(_decode_node(item, version) for item in node["aggregates"]),
+                having_expression=(
+                    _decode_node(node["having_expression"], version)
+                    if node["having_expression"] is not None else None
+                ),
+            )
         return ExecutionPlan(
             source_url=node["source_url"], each_selector=node["each_selector"],
             fields=tuple(_decode_node(field, version) for field in node["fields"]),
@@ -118,6 +131,26 @@ def _decode_node(node, version):
     if name == "IsNullExpression":
         return IsNullExpression(_decode_node(node["operand"], version), node["negated"],
                                 node["line"], node["column"])
+    if name == "QualifiedIdentifier":
+        return QualifiedIdentifier(node["source"], node["name"])
+    if name == "SourcePlan":
+        return SourcePlan(node["name"], node["source_url"], node["each_selector"],
+                          tuple(_decode_node(field, version) for field in node["fields"]),
+                          node["line"], node["column"])
+    if name == "JoinPlan":
+        return JoinPlan(node["join_type"], node["source_name"],
+                        _decode_node(node["left_key"], version), _decode_node(node["right_key"], version),
+                        node["line"], node["column"], node["operator"])
+    if name == "GroupKeyPlan":
+        return GroupKeyPlan(_decode_node(node["source_reference"], version), node["output_name"],
+                            node["line"], node["column"])
+    if name == "AggregateCall":
+        return AggregateCall(node["function_name"],
+                             _decode_node(node["argument"], version) if node["argument"] is not None else None,
+                             node["count_all"], node["line"], node["column"])
+    if name == "AggregateFieldPlan":
+        return AggregateFieldPlan(node["alias"], _decode_node(node["call"], version),
+                                  node["inferred_type"], node["line"], node["column"])
     if name == "Identifier":
         return Identifier(node["name"])
     if name == "StringLiteral":

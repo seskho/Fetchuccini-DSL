@@ -4,8 +4,9 @@ import operator
 
 from src.ir.models import (
     AndExpression, Comparison, ContainsExpression, Identifier, InExpression,
-    IsNullExpression, NotExpression, NumberLiteral, OrExpression, StringLiteral,
+    IsNullExpression, NotExpression, NumberLiteral, OrExpression, QualifiedIdentifier, StringLiteral,
 )
+from src.scope_resolution import reference_name, resolve_field
 
 from .errors import FetchucciniRuntimeError
 from .expression_engine import field_types as collect_field_types
@@ -19,12 +20,16 @@ OPERATORS = {
 
 
 def _operand(expression, record, field_types):
-    if isinstance(expression, Identifier):
-        if expression.name not in record:
+    if isinstance(expression, (Identifier, QualifiedIdentifier)):
+        try:
+            name = resolve_field(reference_name(expression), field_types)
+        except KeyError as error:
             raise FetchucciniRuntimeError(
-                "Identificador ausente del registro.", "R03", field=expression.name,
-            )
-        return record[expression.name], field_types.get(expression.name, "AUTO"), expression.name
+                "Identificador ausente o ambiguo en el registro.", "R03", field=reference_name(expression),
+            ) from error
+        if name not in record:
+            raise FetchucciniRuntimeError("Identificador ausente del registro.", "R03", field=name)
+        return record[name], field_types.get(name, "AUTO"), name
     if isinstance(expression, NumberLiteral):
         return expression.value, "NUMBER", None
     if isinstance(expression, StringLiteral):
@@ -34,7 +39,7 @@ def _operand(expression, record, field_types):
 
 def evaluate_filter(expression, record, fields=(), record_index=1):
     """Evalúa con cortocircuito; un índice de registro comienza en 1."""
-    field_types = collect_field_types(fields)
+    field_types = {**dict.fromkeys(record, "AUTO"), **collect_field_types(fields)}
 
     def evaluate(node):
         try:

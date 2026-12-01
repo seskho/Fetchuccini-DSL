@@ -4,15 +4,15 @@
 
 El trabajo se realiza en el repositorio existente, rama `hito3`, desde `50bd7e9`, donde el Hito 2 está integrado. La base incluye el front-end ANTLR, S01-S08, IR en dataclasses, runtime, exportación JSON/CSV, seguridad HTTP y rutas, agrupación lógica, números negativos y exportación JSON de IR para inspección.
 
-La Fase 1 consolidó la ejecución independiente y se integró en `hito3` mediante `dec1035e`. Ese commit es el punto de partida de la **Fase 2**, que amplía el lenguaje para transformar y consultar registros de una única fuente. [Validación de la Fase 1](VALIDACION_HITO3_FASE1.md) · [Validación de la Fase 2](VALIDACION_HITO3_FASE2.md).
+La Fase 1 se integró en `dec1035e` y la Fase 2 en `657bf17`. Este último commit es el punto de partida de la **Fase 3**, que incorpora fuentes nombradas, uniones, agrupaciones y FIR v3. [Validación de la Fase 1](VALIDACION_HITO3_FASE1.md) · [Validación de la Fase 2](VALIDACION_HITO3_FASE2.md) · [Validación de la Fase 3](VALIDACION_HITO3_FASE3.md).
 
 ## Fases de desarrollo
 
 | Fase | Resultado buscado | Estado en esta entrega |
 | --- | --- | --- |
 | 1. Consolidación e IR ejecutable | FIR versión 1 serializable/deserializable, validación estricta, CLI validate/compile/run/execute y ejecución independiente. | Integrada en `dec1035e`. |
-| 2. Transformaciones y consulta de registros | DERIVE, 14 funciones, proyección, DISTINCT, filtros ampliados, ordenamiento, límites y FIR v2. | Entrega actual. |
-| 3. Combinación y resumen de datos | Agrupaciones, agregaciones, HAVING, múltiples fuentes y uniones. | Propuesta futura; no implementada. |
+| 2. Transformaciones y consulta de registros | DERIVE, 14 funciones, proyección, DISTINCT, filtros ampliados, ordenamiento, límites y FIR v2. | Integrada en `657bf17`. |
+| 3. Combinación y resumen de datos | Agrupaciones, agregaciones, HAVING, fuentes nombradas, uniones y FIR v3. | Entrega actual. |
 | 4. Navegación autorizada | Paginación automática y gestión explícita de fuentes web autorizadas. | Propuesta futura; la CLI actual conserva los orígenes de Books to Scrape. |
 | 5. Validación y cierre | Validación integral, documentación final, conclusiones y preparación de la sustentación. | Pendiente del cierre de las capacidades elegidas. |
 
@@ -34,7 +34,7 @@ Para aceptar esta fase se exige:
 8. Comprobar equivalencia de registros, conteos y archivos entre ejecución directa y FIR usando HTML local.
 9. Documentar comandos, resultados y limitaciones reales sin alterar hitos anteriores.
 
-## Fase 2 y preparación para la Fase 3
+## Fase 3 y preparación para la Fase 4
 
 La extensión se apoya en `ExecutionPlan` y un conjunto explícito de nodos. Los modelos, la serialización, la reconstrucción, las reglas de dominio y el runtime tienen responsabilidades separadas. Una nueva construcción deberá definir qué nodo agrega, cómo se valida y qué etapa del runtime la ejecuta.
 
@@ -42,12 +42,14 @@ Las funciones de validación compartidas evitan que la fuente y la IR acepten ti
 
 La Fase 2 separa los ámbitos de extracción, procesamiento y salida. Incorpora una etapa de transformaciones escalares antes de WHERE y una etapa de proyección antes de DISTINCT, ordenamiento y ventana. FIR v2 describe esas operaciones y mantiene una ruta de lectura explícita para FIR v1.
 
-La Fase 3 podrá añadir ámbitos para fuentes nombradas y columnas agrupadas. Las funciones de agregación requerirán firmas y evaluación distintas de las escalares. La salida conservará un esquema explícito para que el exportador pueda serializar columnas sin conocer su origen.
+La Fase 3 añade ámbitos para fuentes nombradas y columnas agrupadas. Las agregaciones tienen firmas y evaluación distintas de las escalares. El exportador consume el esquema final de columnas.
+
+El motor de fuentes separa la obtención de HTML de la extracción y del procesamiento relacional. La Fase 4 podrá incorporar una secuencia validada de documentos por fuente y representar su política de navegación en una versión de FIR compatible con el plan.
 
 ## Requisitos académicos y trabajo documental
 
 La arquitectura FIR con runtime Python permite sustentar una alternativa de generación intermedia acorde con un DSL de datos. **El equipo debe consultar al docente su aceptación formal**.
 
-Esta fase prepara implementación, pruebas y fuentes técnicas para el informe final. La guía especifica comandos, resultados y capturas de evidencia. [Entrega de la Fase 2](ENTREGA_HITO3_FASE2.md).
+Esta fase prepara implementación, pruebas y fuentes técnicas para el informe final. La guía especifica comandos, resultados y capturas de evidencia. [Entrega de la Fase 3](ENTREGA_HITO3_FASE3.md).
 
 Los documentos y PDF del Hito 2 se conservan como antecedentes. Sus cifras históricas no se convierten en resultados de la Fase 1: las pruebas se vuelven a ejecutar y se registran con fecha y entorno propios.

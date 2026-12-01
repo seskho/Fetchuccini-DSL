@@ -1,4 +1,4 @@
-"""Esquemas FIR v1/v2 y reglas de dominio independientes de ANTLR."""
+"""Esquemas FIR v1/v2/v3 y reglas de dominio independientes de ANTLR."""
 
 import json
 import math
@@ -9,15 +9,16 @@ from src.domain_validation import (
 )
 from src.ir.errors import IRValidationError
 from src.ir.models import (
-    AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
+    AggregateCall, AggregateFieldPlan, AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
     FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression,
-    NotExpression, NumberLiteral, OrderItem, OrExpression, ProjectionItem, StringLiteral,
+    GroupKeyPlan, JoinPlan, NotExpression, NumberLiteral, OrderItem, OrExpression, ProjectionItem,
+    QualifiedIdentifier, SourcePlan, StringLiteral,
 )
 from src.output_paths import validate_export_path
 
 
-IR_VERSION = 2
-SUPPORTED_IR_VERSIONS = frozenset({1, 2})
+IR_VERSION = 3
+SUPPORTED_IR_VERSIONS = frozenset({1, 2, 3})
 MAX_IR_BYTES = 5 * 1024 * 1024
 MAX_PLAN_DEPTH = 128
 MAX_PLAN_NODES = 100_000
@@ -29,12 +30,14 @@ _V2_CLASSES = {
     FunctionCall, DerivedFieldPlan, ProjectionItem, OrderItem,
     NotExpression, InExpression, ContainsExpression, IsNullExpression,
 }
+_V3_CLASSES = {QualifiedIdentifier, SourcePlan, JoinPlan, GroupKeyPlan, AggregateCall, AggregateFieldPlan}
 _NODE_CLASSES = {
     cls.__name__: cls for cls in (
         ExecutionPlan, FieldPlan, Comparison, AndExpression, OrExpression,
         Identifier, StringLiteral, NumberLiteral, FunctionCall, DerivedFieldPlan,
         ProjectionItem, OrderItem, NotExpression, InExpression, ContainsExpression,
-        IsNullExpression,
+        IsNullExpression, QualifiedIdentifier, SourcePlan, JoinPlan, GroupKeyPlan,
+        AggregateCall, AggregateFieldPlan,
     )
 }
 _CLASS_NAMES = {value: key for key, value in _NODE_CLASSES.items()}
@@ -90,7 +93,36 @@ _SCHEMAS_V2 = {
         "operand": "operand", "negated": "boolean", "line": "position", "column": "position",
     },
 }
-MAX_NODE_PROPERTIES = max(len(schema) + 1 for schema in _SCHEMAS_V2.values())
+_SCHEMAS_V3 = {
+    **_SCHEMAS_V2,
+    "ExecutionPlan": {
+        **_SCHEMAS_V2["ExecutionPlan"], "source_url": "optional_string",
+        "sources": "sources", "base_source": "optional_string", "joins": "joins",
+        "group_by": "group_by", "aggregates": "aggregates", "having_expression": "filter",
+    },
+    "QualifiedIdentifier": {"source": "string", "name": "string"},
+    "SourcePlan": {
+        "name": "string", "source_url": "string", "each_selector": "optional_string",
+        "fields": "fields", "line": "position", "column": "position",
+    },
+    "JoinPlan": {
+        "join_type": "string", "source_name": "string", "left_key": "reference", "right_key": "reference",
+        "line": "position", "column": "position", "operator": "string",
+    },
+    "GroupKeyPlan": {
+        "source_reference": "reference", "output_name": "string", "line": "position", "column": "position",
+    },
+    "AggregateCall": {
+        "function_name": "string", "argument": "optional_reference", "count_all": "boolean",
+        "line": "position", "column": "position",
+    },
+    "AggregateFieldPlan": {
+        "alias": "string", "call": "aggregate_call", "inferred_type": "string",
+        "line": "position", "column": "position",
+    },
+}
+_SCHEMAS_BY_VERSION = {1: _SCHEMAS_V1, 2: _SCHEMAS_V2, 3: _SCHEMAS_V3}
+MAX_NODE_PROPERTIES = max(len(schema) + 1 for schema in _SCHEMAS_V3.values())
 
 
 def _fail(code, message, path):
@@ -99,55 +131,69 @@ def _fail(code, message, path):
 
 def _check_version(version):
     if type(version) is not int or version not in SUPPORTED_IR_VERSIONS:
-        _fail("IR02", "La versión FIR debe ser el entero 1 o 2.", "ir_version")
+        _fail("IR02", "La versión FIR debe ser el entero 1, 2 o 3.", "ir_version")
 
 
 def node_schema(name, version):
     """Registro explícito compartido con el serializador; nunca importa nombres JSON."""
-    return (_SCHEMAS_V1 if version == 1 else _SCHEMAS_V2)[name]
+    return _SCHEMAS_BY_VERSION[version][name]
 
 
-def _uses_v2_features(plan):
-    """Reconoce extensiones sin recursión ni confiar en truthiness de tipos inválidos."""
+def _required_version(plan):
+    """No omite extensiones anidadas al seleccionar o preservar una versión."""
+    minimum = 1
     for name in ("derived_fields", "order_by"):
         value = getattr(plan, name)
         if type(value) is not tuple or value:
-            return True
+            minimum = 2
     if plan.projection is not None or plan.limit is not None:
-        return True
+        minimum = 2
     if type(plan.distinct) is not bool or plan.distinct:
-        return True
+        minimum = 2
     if type(plan.offset) is not int or plan.offset != 0:
-        return True
-    pending = [(plan.filter_expression, 2)]
+        minimum = 2
+    for name in ("sources", "joins", "group_by", "aggregates"):
+        value = getattr(plan, name)
+        if type(value) is not tuple or value:
+            return 3
+    if plan.base_source is not None or plan.having_expression is not None:
+        return 3
+    pending = [(plan, 1)]
     count = 0
     while pending:
-        expression, depth = pending.pop()
-        if expression is None:
-            continue
+        node, depth = pending.pop()
         count += 1
         if count > MAX_PLAN_NODES or depth > MAX_PLAN_DEPTH:
-            _fail("IR05", "El plan supera el presupuesto de nodos o profundidad.", "plan.filter_expression")
-        if type(expression) in _V2_CLASSES:
-            return True
-        if type(expression) in {AndExpression, OrExpression} and type(expression.operands) is tuple:
-            if count + len(pending) + len(expression.operands) > MAX_PLAN_NODES:
-                _fail("IR05", f"El plan supera {MAX_PLAN_NODES} nodos.", "plan.filter_expression")
-            pending.extend((child, depth + 1) for child in expression.operands)
-    return False
+            _fail("IR05", "El plan supera el presupuesto de nodos o profundidad.", "plan")
+        if type(node) in _V3_CLASSES:
+            return 3
+        if type(node) in _V2_CLASSES:
+            minimum = 2
+        name = _CLASS_NAMES.get(type(node))
+        if name is None:
+            continue  # El esquema informará el tipo de nodo inválido.
+        for key in _SCHEMAS_V3[name]:
+            value = getattr(node, key)
+            if type(value) in _CLASS_NAMES:
+                pending.append((value, depth + 1))
+            elif type(value) is tuple:
+                if count + len(pending) + len(value) > MAX_PLAN_NODES:
+                    _fail("IR05", f"El plan supera {MAX_PLAN_NODES} nodos.", "plan")
+                pending.extend((child, depth + 1) for child in value if type(child) in _CLASS_NAMES)
+    return minimum
 
 
 def plan_version(plan):
-    """Preserva la versión cargada; planes nuevos seleccionan v2 solo con extensiones."""
+    """Preserva metadata cargada y elige la versión mínima para planes nuevos."""
     if type(plan) is not ExecutionPlan:
         return 1  # La validación estructural informa el nodo incorrecto.
     metadata = plan.ir_version
     if metadata is not None:
         _check_version(metadata)
-    uses_v2 = _uses_v2_features(plan)
-    if metadata == 1 and uses_v2:
-        _fail("IR03", "Un plan marcado como FIR v1 contiene operaciones exclusivas de v2.", "plan.ir_version")
-    return metadata if metadata is not None else (2 if uses_v2 else 1)
+    minimum = _required_version(plan)
+    if metadata is not None and metadata < minimum:
+        _fail("IR03", f"Un plan marcado como FIR v{metadata} contiene operaciones que requieren v{minimum}.", "plan.ir_version")
+    return metadata if metadata is not None else minimum
 
 
 def _check_string(value, path):
@@ -172,8 +218,10 @@ def _check_number(value, path):
 
 def _validate_tree(root, *, encoded, version):
     """Recorrido iterativo: la raíz vale 1; se cuentan nodos, no listas envolventes."""
-    schemas = _SCHEMAS_V1 if version == 1 else _SCHEMAS_V2
+    schemas = _SCHEMAS_BY_VERSION[version]
     filters = _FILTERS_V1 if version == 1 else _FILTERS_V2
+    references = {"Identifier", "QualifiedIdentifier"} if version == 3 else {"Identifier"}
+    operands = _OPERANDS | ({"QualifiedIdentifier"} if version == 3 else set())
     pending = [(root, "plan", {"ExecutionPlan"}, 1)]
     count = 0
     while pending:
@@ -228,8 +276,15 @@ def _validate_tree(root, *, encoded, version):
                     _fail("IR03", "Se esperaba un booleano JSON.", child_path)
             elif kind == "number":
                 _check_number(value, child_path)
-            elif kind in {"operand", "value_expression"}:
-                allowed_value = _OPERANDS | ({"FunctionCall"} if kind == "value_expression" else set())
+            elif kind in {"operand", "value_expression", "reference", "optional_reference", "aggregate_call"}:
+                if kind == "optional_reference" and value is None:
+                    continue
+                if kind in {"reference", "optional_reference"}:
+                    allowed_value = references
+                elif kind == "aggregate_call":
+                    allowed_value = {"AggregateCall"}
+                else:
+                    allowed_value = operands | ({"FunctionCall"} if kind == "value_expression" else set())
                 pending.append((value, child_path, allowed_value, depth + 1))
             elif kind in {"filter", "required_filter"}:
                 if value is None and kind == "filter":
@@ -247,8 +302,10 @@ def _validate_tree(root, *, encoded, version):
                 allowed_children = {
                     "fields": {"FieldPlan"}, "derived_fields": {"DerivedFieldPlan"},
                     "projection": {"ProjectionItem"}, "order_by": {"OrderItem"},
-                    "arguments": _OPERANDS | {"FunctionCall"},
+                    "arguments": operands | {"FunctionCall"},
                     "literal_values": {"StringLiteral", "NumberLiteral"}, "filters": filters,
+                    "sources": {"SourcePlan"}, "joins": {"JoinPlan"},
+                    "group_by": {"GroupKeyPlan"}, "aggregates": {"AggregateFieldPlan"},
                 }[kind]
                 if count + len(pending) + len(value) > MAX_PLAN_NODES:
                     _fail("IR05", f"El plan supera {MAX_PLAN_NODES} nodos.", child_path)
@@ -291,25 +348,57 @@ def _apply(function, *arguments, path, **options):
         raise IRValidationError("IR04", message, getattr(error, "path", "") or path) from error
 
 
-def _validate_semantics(plan, version):
-    _apply(validate_source_url, plan.source_url, path="plan.source_url")
-    if plan.each_selector is not None:
-        _apply(validate_selector, plan.each_selector, path="plan.each_selector")
-    if not plan.fields:
-        _fail("IR04", "EXTRACT requiere al menos un campo.", "plan.fields")
+def _validate_extraction(source, path, version):
+    """Cada SOURCE mantiene URL, selector y alias locales independientes."""
+    _apply(validate_source_url, source.source_url, path=path + ".source_url")
+    if source.each_selector is not None:
+        _apply(validate_selector, source.each_selector, path=path + ".each_selector")
+    if not source.fields:
+        _fail("IR04", "EXTRACT requiere al menos un campo.", path + ".fields")
     symbols = set()
-    for index, field in enumerate(plan.fields):
-        path = f"plan.fields[{index}]"
-        _apply(validate_identifier, field.alias, version=version, path=path + ".alias")
+    for index, field in enumerate(source.fields):
+        field_path = f"{path}.fields[{index}]"
+        _apply(validate_identifier, field.alias, version=version, path=field_path + ".alias")
         if field.alias in symbols:
-            _fail("IR04", f"Regla S01: el alias '{field.alias}' está duplicado.", path + ".alias")
+            _fail("IR04", f"Regla S01: el alias '{field.alias}' está duplicado.", field_path + ".alias")
         symbols.add(field.alias)
-        _apply(validate_selector, field.selector, path=path + ".selector")
-        _apply(validate_declared_type, field.declared_type, path=path + ".declared_type")
+        _apply(validate_selector, field.selector, path=field_path + ".selector")
+        _apply(validate_declared_type, field.declared_type, path=field_path + ".declared_type")
         extractor_path = ".extractor_type" if field.extractor_type not in {"text", "attr", "regex"} else ".extractor_argument"
-        _apply(validate_extractor, field.extractor_type, field.extractor_argument, path=path + extractor_path)
+        _apply(validate_extractor, field.extractor_type, field.extractor_argument, path=field_path + extractor_path)
+
+
+def _validate_v3_references(plan):
+    """La cualificación pertenece a su nodo, nunca a un Identifier con puntos."""
+    pending = [(plan, "plan")]
+    while pending:
+        node, path = pending.pop()
+        if type(node) is Identifier:
+            if "." in node.name:
+                _fail("IR04", "Identifier requiere un nombre simple. Use QualifiedIdentifier para fuente.campo.", path + ".name")
+            _apply(validate_identifier, node.name, version=3, path=path + ".name")
+        elif type(node) is QualifiedIdentifier:
+            _apply(validate_identifier, node.source, version=3, path=path + ".source")
+            _apply(validate_identifier, node.name, version=3, path=path + ".name")
+        for key in _SCHEMAS_V3[_CLASS_NAMES[type(node)]]:
+            value = getattr(node, key)
+            child_path = path + "." + key
+            if type(value) in _CLASS_NAMES:
+                pending.append((value, child_path))
+            elif type(value) is tuple:
+                pending.extend((child, f"{child_path}[{index}]") for index, child in enumerate(value))
+
+
+def _validate_semantics(plan, version):
+    if version == 3 and plan.sources:
+        for index, source in enumerate(plan.sources):
+            _validate_extraction(source, f"plan.sources[{index}]", version)
+    elif version != 3 or plan.source_url is not None:
+        _validate_extraction(plan, "plan", version)
     export_path = "plan.export_format" if plan.export_format not in {"JSON", "CSV"} else "plan.export_path"
     _apply(validate_export_path, plan.export_path, plan.export_format, path=export_path)
+    if version == 3:
+        _validate_v3_references(plan)
     # Se comparte la misma semántica progresiva de DERIVE/WHERE/SELECT/ORDER/LIMIT
     # con el front-end, manteniendo las reglas históricas cuando version=1.
     from src.processing_validation import validate_processing_plan

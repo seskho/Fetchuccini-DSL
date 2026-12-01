@@ -11,7 +11,7 @@ from src.ir.errors import IRValidationError
 from src.ir.serialization import export_plan, plan_version
 from src.output_paths import resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
-from src.workflow import check_distinct_destinations, compile_query, execute_query
+from src.workflow import check_distinct_destinations, compile_query, execute_query, read_execution_inputs
 
 
 def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False,
@@ -22,11 +22,22 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
     if not result.success:
         return False, result.phase
 
+    try:
+        destination = None
+        if execute and emit_ir is not None:
+            destination = resolve_output_path(emit_ir, output_dir)
+            check_distinct_destinations(result.plan, destination, output_dir)
+        inputs = read_execution_inputs(result.plan, html_file=html_file, output_dir=output_dir,
+                                       fir_destination=destination) if execute else {}
+    except FetchucciniRuntimeError as error:
+        print(error)
+        return False, "runtime"
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"[IO02] Error io al exportar IR: {error}")
+        return False, "io"
+
     if emit_ir is not None:
         try:
-            if execute:
-                destination = resolve_output_path(emit_ir, output_dir)
-                check_distinct_destinations(result.plan, destination, output_dir)
             ir_path = export_plan(result.plan, emit_ir, output_dir)
         except (FetchucciniRuntimeError, IRValidationError) as error:
             print(f"[IO02] Error io al exportar IR: {error.message}")
@@ -39,7 +50,7 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
         print("Modo validación: no se ejecutó la consulta.")
         return True, "none"
 
-    return execute_query(result.plan, html_file=html_file, output_dir=output_dir, http_client=http_client)
+    return execute_query(result.plan, inputs=inputs, output_dir=output_dir, http_client=http_client)
 
 
 def main(argv=None) -> int:

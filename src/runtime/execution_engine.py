@@ -8,13 +8,14 @@ from src.output_paths import resolve_output_path, validate_export_path
 from .errors import FetchucciniRuntimeError
 from .exporter import export_records
 from .expression_engine import apply_derived_fields
-from .extractor import extract_records
 from .filter_engine import evaluate_filter
-from .http_client import RequestsHttpClient
+from .aggregation_engine import group_records
+from .join_engine import hash_join
 from .projection_engine import (
-    distinct_records, output_columns, output_types, processing_types, project_records,
+    distinct_records, output_columns, output_types, processing_types, project_records, result_types,
 )
 from .sort_engine import apply_window, sort_records
+from .source_engine import obtain_sources
 
 
 @dataclass(frozen=True)
@@ -28,12 +29,29 @@ class ExecutionResult:
     distinct_count: int | None = None
     offset_skipped: int = 0
     limit_removed: int = 0
+    source_counts: dict | None = None
+    total_extracted_count: int | None = None
+    base_count: int | None = None
+    join_counts: tuple = ()
+    joined_count: int | None = None
+    grouped_count: int | None = None
+    having_count: int | None = None
 
     def __post_init__(self):
         # Mantener coherencia al construir el resultado con los cinco argumentos
         # históricos, además de conservar sus nombres e interfaces públicas.
+        if self.source_counts is None:
+            object.__setattr__(self, "source_counts", {"FETCH": self.found_count})
+        if self.total_extracted_count is None:
+            object.__setattr__(self, "total_extracted_count", sum(self.source_counts.values()))
+        if self.base_count is None:
+            object.__setattr__(self, "base_count", self.found_count)
+        if self.joined_count is None:
+            object.__setattr__(self, "joined_count", self.found_count)
+        if self.having_count is None:
+            object.__setattr__(self, "having_count", self.filtered_count if self.grouped_count is None else self.grouped_count)
         if self.projected_count is None:
-            object.__setattr__(self, "projected_count", self.filtered_count)
+            object.__setattr__(self, "projected_count", self.having_count)
         if self.distinct_count is None:
             object.__setattr__(self, "distinct_count", self.projected_count)
 
@@ -45,37 +63,58 @@ class ExecutionResult:
     def duplicates_removed(self):
         return self.projected_count - self.distinct_count
 
+    @property
+    def where_discarded_count(self):
+        return self.joined_count - self.filtered_count
 
-def execute_plan(plan, output_dir=None, http_client=None, html=None):
+    @property
+    def having_discarded_count(self):
+        return 0 if self.grouped_count is None else self.grouped_count - self.having_count
+
+
+def execute_plan(plan, output_dir=None, http_client=None, html=None, source_html=None):
     # Rechazar destinos inseguros aun cuando alguien entregue una IR manual.
     try:
         validate_export_path(plan.export_path, plan.export_format)
         resolve_output_path(plan.export_path, output_dir)
     except (OSError, ValueError) as error:
         raise FetchucciniRuntimeError(f"Destino de exportación inválido: {error}", "R04") from error
-    if html is None:
-        client = http_client if http_client is not None else RequestsHttpClient()
-        try:
-            html = client.fetch(plan.source_url)
-        except FetchucciniRuntimeError:
-            raise
-        except (OSError, ValueError) as error:
-            raise FetchucciniRuntimeError(f"No se pudo obtener el HTML: {error}", "R01") from error
-    extracted = extract_records(plan, html)
-    records = apply_derived_fields(extracted, plan.derived_fields, plan.fields)
+    tables, source_counts = obtain_sources(plan, http_client=http_client, html=html, source_html=source_html)
+    initial = tables[plan.base_source] if plan.sources else tables["FETCH"]
+    joined = initial
+    joins = []
+    sources = {source.name: source for source in plan.sources}
+    for join in plan.joins:
+        right = sources[join.source_name]
+        right_columns = tuple(f"{right.name}.{field.alias}" for field in right.fields)
+        joined, statistics = hash_join(joined, tables[right.name], join, right_columns)
+        joins.append(statistics)
     types = processing_types(plan)
+    original_types = {name: data_type for name, data_type in types.items()
+                      if name not in {field.alias for field in plan.derived_fields}}
+    records = apply_derived_fields(joined, plan.derived_fields, original_types)
     retained = [
         record for index, record in enumerate(records, start=1)
         if evaluate_filter(plan.filter_expression, record, types, index)
     ]
-    projected = project_records(plan, retained)
+    grouping = bool(plan.group_by or plan.aggregates)
+    grouped = group_records(plan, retained, types) if grouping else retained
+    grouped_types = result_types(plan)
+    after_having = [
+        record for index, record in enumerate(grouped, start=1)
+        if evaluate_filter(plan.having_expression, record, grouped_types, index)
+    ]
+    projected = project_records(plan, after_having)
     columns = output_columns(plan)
     unique = distinct_records(projected, columns) if plan.distinct else projected
     ordered = sort_records(unique, plan.order_by, output_types(plan))
     selected, skipped, limited = apply_window(ordered, plan.offset, plan.limit)
     destination = export_records(plan, selected, output_dir, columns=columns)
     return ExecutionResult(
-        len(extracted), len(retained), len(selected), destination, selected,
+        len(joined), len(retained), len(selected), destination, selected,
         projected_count=len(projected), distinct_count=len(unique),
         offset_skipped=skipped, limit_removed=limited,
+        source_counts=source_counts, total_extracted_count=sum(source_counts.values()),
+        base_count=len(initial), join_counts=tuple(joins), joined_count=len(joined),
+        grouped_count=len(grouped) if grouping else None, having_count=len(after_having),
     )

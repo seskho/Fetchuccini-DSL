@@ -28,7 +28,11 @@ RESERVED_IDENTIFIERS_V2 = RESERVED_IDENTIFIERS_V1 | frozenset({
     "UPPER", "LOWER", "TRIM", "LENGTH", "REPLACE", "CONCAT", "TO_NUMBER", "TO_STRING",
     "ROUND", "COALESCE", "ADD", "SUB", "MUL", "DIV",
 })
-RESERVED_IDENTIFIERS = RESERVED_IDENTIFIERS_V2
+RESERVED_IDENTIFIERS_V3 = RESERVED_IDENTIFIERS_V2 | frozenset({
+    "SOURCE", "JOIN", "INNER", "LEFT", "ON", "GROUP", "AGGREGATE",
+    "COUNT", "SUM", "AVG", "MIN", "MAX", "HAVING",
+})
+RESERVED_IDENTIFIERS = RESERVED_IDENTIFIERS_V3
 
 
 class DomainValidationError(ValueError):
@@ -81,11 +85,11 @@ def validate_source_url(value: str) -> None:
         raise invalid("El hostname de FETCH no es válido")
 
 
-def validate_identifier(value: str, *, version: int = 2) -> None:
-    """Respeta los identificadores históricos FIR v1 y el lexer vigente FIR v2."""
-    if type(version) is not int or version not in {1, 2}:
+def validate_identifier(value: str, *, version: int = 3) -> None:
+    """Respeta las palabras reservadas propias de FIR v1, v2 y v3."""
+    if type(version) is not int or version not in {1, 2, 3}:
         raise DomainValidationError("Versión de identificadores no admitida")
-    reserved = RESERVED_IDENTIFIERS_V1 if version == 1 else RESERVED_IDENTIFIERS_V2
+    reserved = {1: RESERVED_IDENTIFIERS_V1, 2: RESERVED_IDENTIFIERS_V2, 3: RESERVED_IDENTIFIERS_V3}[version]
     if (
         not isinstance(value, str)
         or re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", value) is None

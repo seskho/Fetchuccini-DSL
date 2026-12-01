@@ -47,6 +47,9 @@ class Symbol:
     extractor_argument: Optional[str] = None
     origin: str = "EXTRACT"
     source_name: Optional[str] = None
+    qualified_name: Optional[str] = None
+    source: Optional[str] = None
+    scope: str = "processing"
 
 
 class SymbolTable:
@@ -91,45 +94,85 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
         self.symbol_table = SymbolTable()
         self.errors: List[SemanticError] = []
         self.output_symbols: Dict[str, Symbol] = {}
+        self.source_symbol_tables: Dict[str, SymbolTable] = {}
+        self.group_symbols: Dict[str, Symbol] = {}
         self.plan = None
 
     def reset(self):
         self.symbol_table.clear()
         self.errors.clear()
         self.output_symbols.clear()
+        self.source_symbol_tables.clear()
+        self.group_symbols.clear()
         self.plan = None
 
     def check(self, tree) -> List[SemanticError]:
         self.reset()
         query = tree.query() if isinstance(tree, FetchucciniParser.ProgramContext) else tree
         # Las reglas del Hito 2 siguen acumulando errores independientes.
-        self.visit(query.fetchClause())
-        if query.eachClause() is not None:
-            self.visit(query.eachClause())
-        self.visit(query.extractClause())
+        if query.sourceBlock():
+            processing_table = self.symbol_table
+            for source in query.sourceBlock():
+                self.symbol_table = SymbolTable()
+                self.visit(source.fetchClause())
+                if source.eachClause() is not None:
+                    self.visit(source.eachClause())
+                self.visit(source.extractClause())
+                for alias, symbol in tuple(self.symbol_table.symbols.items()):
+                    self.symbol_table.symbols[alias] = replace(
+                        symbol, source=source.name.text, qualified_name=f"{source.name.text}.{alias}", scope="source",
+                    )
+                if source.name.text not in self.source_symbol_tables:
+                    self.source_symbol_tables[source.name.text] = self.symbol_table
+                    for alias, symbol in self.symbol_table.symbols.items():
+                        processing_table.symbols[f"{source.name.text}.{alias}"] = replace(symbol, scope="processing")
+            self.symbol_table = processing_table
+        else:
+            self.visit(query.fetchClause())
+            if query.eachClause() is not None:
+                self.visit(query.eachClause())
+            self.visit(query.extractClause())
         self.visit(query.exportClause())
         if query.limitClause() is not None:
             self.visit(query.limitClause())
         builder = PlanBuilder()
         raw_plan = builder.visit(tree)
-        analysis = analyze_processing(raw_plan, version=2)
+        analysis = analyze_processing(raw_plan, version=3)
         for issue in analysis.issues:
             token = self._location(builder.locations, issue.path)
             line = token.line if token is not None else issue.line
             column = token.column if token is not None else issue.column
             self.errors.append(SemanticError(str(issue), line, column, issue.code or "S08"))
-        self.plan = replace(raw_plan, derived_fields=tuple(
-            replace(item, inferred_type=analysis.derived_types.get(item.alias, "AUTO"))
-            for item in raw_plan.derived_fields
-        ))
+        aggregate_types = getattr(analysis, "aggregate_types", {})
+        grouped_types = getattr(analysis, "grouped_types", {})
+        self.plan = replace(
+            raw_plan,
+            derived_fields=tuple(replace(item, inferred_type=analysis.derived_types.get(item.alias, "AUTO")) for item in raw_plan.derived_fields),
+            aggregates=tuple(replace(item, inferred_type=aggregate_types.get(item.alias, "AUTO")) for item in raw_plan.aggregates),
+        )
         for item in self.plan.derived_fields:
             if item.alias not in self.symbol_table.symbols and item.alias in analysis.derived_types:
                 self.symbol_table.declare(
                     item.alias, "derived", item.line, item.column, item.inferred_type,
                     origin="DERIVE",
                 )
+        for item in self.plan.group_by:
+            if item.output_name in grouped_types and item.output_name not in self.group_symbols:
+                reference = item.source_reference
+                source_name = f"{reference.source}.{reference.name}" if hasattr(reference, "source") else reference.name
+                self.group_symbols[item.output_name] = Symbol(
+                    item.output_name, "group", item.line, item.column, grouped_types[item.output_name],
+                    origin="GROUP BY", source_name=source_name, scope="grouped",
+                )
+        for item in self.plan.aggregates:
+            if item.alias in aggregate_types and item.alias not in self.group_symbols:
+                self.group_symbols[item.alias] = Symbol(
+                    item.alias, "aggregate", item.line, item.column, aggregate_types[item.alias],
+                    origin="AGGREGATE", scope="grouped",
+                )
         if self.plan.projection is None:
-            self.output_symbols.update(self.symbol_table.symbols)
+            symbols = self.group_symbols if self.plan.group_by or self.plan.aggregates else self.symbol_table.symbols
+            self.output_symbols.update((name, symbols[name]) for name in analysis.output_types if name in symbols)
         else:
             for item in self.plan.projection:
                 if item.output_name in analysis.output_types and item.output_name not in self.output_symbols:

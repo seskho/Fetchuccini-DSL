@@ -3,7 +3,8 @@
 from collections.abc import Mapping
 
 from src.builtins import BUILTIN_FUNCTIONS, validate_function_arity
-from src.ir.models import FunctionCall, Identifier, NumberLiteral, StringLiteral
+from src.ir.models import FunctionCall, Identifier, NumberLiteral, QualifiedIdentifier, StringLiteral
+from src.scope_resolution import reference_name, resolve_field
 
 from .errors import FetchucciniRuntimeError
 from .functions import invoke_function
@@ -20,8 +21,11 @@ def field_types(fields):
 
 
 def expression_type(expression, types):
-    if isinstance(expression, Identifier):
-        return types.get(expression.name, "AUTO")
+    if isinstance(expression, (Identifier, QualifiedIdentifier)):
+        try:
+            return types[resolve_field(reference_name(expression), types)]
+        except KeyError:
+            return "AUTO"  # La evaluación informa referencias ausentes o ambiguas.
     if isinstance(expression, StringLiteral):
         return "STRING"
     if isinstance(expression, NumberLiteral):
@@ -38,17 +42,22 @@ def expression_type(expression, types):
 
 
 def evaluate_expression(expression, record, fields=(), record_index=1, target_field=None):
-    types = field_types(fields)
+    types = {**dict.fromkeys(record, "AUTO"), **field_types(fields)}
 
     def evaluate(node):
         try:
-            if isinstance(node, Identifier):
-                if node.name not in record:
+            if isinstance(node, (Identifier, QualifiedIdentifier)):
+                try:
+                    name = resolve_field(reference_name(node), types)
+                except KeyError as error:
                     raise FetchucciniRuntimeError(
-                        f"El campo '{node.name}' todavía no está disponible.", "R03",
-                        field=target_field or node.name, record_index=record_index,
-                    )
-                return record[node.name]
+                        f"El campo '{reference_name(node)}' no está disponible o es ambiguo.", "R03",
+                        field=target_field or reference_name(node), record_index=record_index,
+                    ) from error
+                if name not in record:
+                    raise FetchucciniRuntimeError("El campo todavía no está disponible.", "R03", field=name,
+                                                 record_index=record_index)
+                return record[name]
             if isinstance(node, StringLiteral):
                 return node.value
             if isinstance(node, NumberLiteral):
@@ -98,7 +107,7 @@ def apply_derived_fields(records, derived_fields, fields=()):
         record = dict(original)
         types = dict(original_types)
         for field in derived_fields:
-            if field.alias in record:
+            if field.alias in record or any(name.endswith(f".{field.alias}") for name in record):
                 raise FetchucciniRuntimeError(
                     "DERIVE no puede sobrescribir un campo existente.", "R05",
                     field=field.alias, record_index=index, line=field.line, column=field.column,

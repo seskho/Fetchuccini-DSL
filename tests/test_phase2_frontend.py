@@ -44,7 +44,7 @@ def test_token_count_case_sensitivity_longest_match_and_negative_numbers():
     assert [lexer.symbolicNames[token.type] for token in stream.tokens[:-1]] == [
         "KW_SELECT", "ID", "ID", "KW_TO_NUMBER", "ID", "KW_TO_STRING", "ID", "NUMBER", "NUMBER", "STRING",
     ]
-    assert len(lexer.symbolicNames) - 3 == 61
+    assert len(lexer.symbolicNames) - 3 == 76
 
 
 @pytest.mark.parametrize("clauses", [

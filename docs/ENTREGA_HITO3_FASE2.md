@@ -1,5 +1,7 @@
 # Entrega de Fetchuccini · Hito 3, Fase 2
 
+> Nota histórica. La Fase 2 se integró posteriormente en `hito3` mediante `657bf17`. Los resultados de este documento corresponden a su ejecución original.
+
 La Fase 2 incorpora transformaciones escalares, filtros avanzados y operaciones sobre registros de una fuente. Se verificó la ejecución desde fuente y FIR v2 con el mismo pipeline. FIR v1 sigue siendo ejecutable en la misma CLI. El punto de partida fue `dec1035e` en `hito3`, con 444 pruebas locales aprobadas. El cierre tiene 872 pruebas locales y dos integraciones reales aprobadas. [Resultados y entorno](VALIDACION_HITO3_FASE2.md).
 
 ## Inventario del cambio

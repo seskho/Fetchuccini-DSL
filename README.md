@@ -1,4 +1,4 @@
-# Fetchuccini · Hito 3, Fase 2
+# Fetchuccini · Hito 3, Fase 3
 
 Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar información de HTML estático, filtrar registros y exportarlos como JSON o CSV. **FIR** es su representación intermedia versionada. Un proceso independiente puede cargarla y ejecutarla sin el archivo fuente ni ANTLR.
 
@@ -12,8 +12,8 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar informa
 | Profesor | Marco Antonio Sobrevilla Cabezudo |
 | Ciclo | 2026-2 |
 | Startup / producto | WebFetch / Fetchuccini |
-| Desarrollo actual | Hito 3, Fase 2 de cinco |
-| Rama | `hito3`, desde la Fase 1 integrada en `dec1035e` |
+| Desarrollo actual | Hito 3, Fase 3 de cinco |
+| Rama | `hito3`, desde la Fase 2 integrada en `657bf17` |
 | Repositorio | [Fetchuccini-DSL](https://github.com/seskho/Fetchuccini-DSL) |
 
 | Integrante | Contribución registrada en el Hito 1 |
@@ -28,9 +28,10 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar informa
 | Hitos 1 y 2 | `FETCH`, `EACH`, `EXTRACT`, `WHERE`, `EXPORT`, validación S01–S08 y ejecución de HTML estático. |
 | Fase 1 | FIR v1 ejecutable, validación de IR y CLI con cuatro subcomandos. |
 | Fase 2 | `DERIVE`, 14 funciones, predicados avanzados, `SELECT`, `DISTINCT`, ordenamiento y ventanas con `LIMIT` y `OFFSET`. FIR v2 representa estas operaciones. |
-| Fases posteriores | Agrupaciones, agregaciones, múltiples fuentes, uniones, paginación y cierre académico. |
+| Fase 3 | Fuentes nombradas, INNER y LEFT JOIN, referencias cualificadas, GROUP BY, cinco agregaciones, HAVING y FIR v3. |
+| Fases posteriores | Paginación, configuración de fuentes autorizadas y cierre académico. |
 
-La alternativa técnica de generación intermedia requiere consulta con el docente. Los resultados verificados y el alcance futuro están registrados en el [plan del Hito 3](docs/PLAN_HITO3.md) y la [validación de la Fase 2](docs/VALIDACION_HITO3_FASE2.md).
+La alternativa técnica de generación intermedia requiere consulta con el docente. [Plan del Hito 3](docs/PLAN_HITO3.md) · [Validación de la Fase 3](docs/VALIDACION_HITO3_FASE3.md).
 
 ## Instalación
 
@@ -63,7 +64,7 @@ flowchart LR
 
 **Compilar** verifica el programa y genera `outputs/compiled/<nombre>.fir.json`. No realiza HTTP ni genera los datos de EXPORT. **Ejecutar un FIR** lee ese archivo, reconstruye sus dataclasses tras validar estructura y semántica y ejecuta el runtime. El FIR contiene URL, campos, filtros y destino; no necesita reanalizar el `.wf` original.
 
-FIR v1 mantiene el formato histórico. Las consultas que usan operaciones de la Fase 2 generan v2. Al cargar y serializar un artefacto se conserva su versión. [Especificación FIR](docs/ESPECIFICACION_IR.md).
+FIR v1 mantiene el formato histórico. Las consultas con operaciones de la Fase 2 generan v2 y las consultas con fuentes nombradas o agrupación generan v3. Al cargar y serializar un artefacto se conserva su versión. [Especificación FIR](docs/ESPECIFICACION_IR.md).
 
 ## CLI canónica
 
@@ -117,6 +118,24 @@ La ruta de lectura proporcionada a `run` y el archivo de `--html` se eligen expl
 
 El programa informa los registros encontrados, conservados tras WHERE, proyectados, deduplicados, omitidos por OFFSET, recortados por LIMIT y exportados. Los archivos locales de ejemplo usan datos controlados.
 
+## Consultas relacionales de la Fase 3
+
+```powershell
+$local = @("--source-html", "productos=tests/fixtures/productos_join.html",
+           "--source-html", "inventario=tests/fixtures/inventario_join.html")
+& $pyFetch -m src.cli execute examples/relational_advanced.wf @local
+& $pyFetch -m src.cli compile examples/relational_advanced.wf
+& $pyFetch -m src.cli run outputs/compiled/relational_advanced.fir.json @local
+& $pyFetch -m src.cli execute examples/group_local.wf --html tests/fixtures/catalogo_avanzado.html
+& $pyFetch -m src.cli execute examples/books_statistics.wf
+```
+
+Una consulta tradicional inicia con FETCH. Una consulta relacional declara bloques SOURCE y elige la fuente inicial con FROM. JOIN e INNER JOIN incorporan las coincidencias y LEFT JOIN conserva las filas izquierdas sin coincidencia. Una referencia como `productos.codigo` identifica su fuente y su campo. Una referencia simple solo puede designar un campo disponible de manera inequívoca.
+
+Después de DERIVE y WHERE, GROUP BY define las claves y AGGREGATE calcula COUNT, SUM, AVG, MIN y MAX. Sin GROUP BY, AGGREGATE produce un grupo global, incluso con entrada vacía. Tras agrupar, HAVING y SELECT consultan las claves y las agregaciones. Cada JOIN admite hasta 100 000 filas intermedias y cada consulta admite hasta 16 fuentes.
+
+La opción repetible `--source-html NOMBRE=ARCHIVO` exige una asociación por fuente. La CLI rechaza mapas incompletos, asociaciones duplicadas y colisiones de salida con los documentos HTML. El cliente HTTP conserva su política de orígenes autorizados. [Fuentes y JOIN](docs/FUENTES_Y_JOIN_HITO3_FASE3.md) · [Agregaciones](docs/AGREGACIONES_HITO3_FASE3.md).
+
 ## Consultas de la Fase 2
 
 ```powershell
@@ -162,7 +181,7 @@ Las nuevas palabras reservadas pueden exigir renombrar alias en mayúsculas al r
 
 ## Diagnósticos y validación de FIR
 
-Los diagnósticos de fuente S01–S08 se conservan. La Fase 2 incorpora S09 para límites, S10 para criterios de ordenamiento, S18 para alias duplicados en DERIVE o SELECT y S19 para funciones inválidas. Los diagnósticos incluyen fase, código y posición.
+Los diagnósticos de fuente S01–S10 y S18–S19 se conservan. S11–S17 cubren fuentes, referencias ambiguas, claves de JOIN, agrupaciones, argumentos de agregación y el ámbito posterior a agrupar. Los diagnósticos incluyen fase, código y posición. [Semántica S01–S19](docs/SEMANTICA_HITO3_FASE3.md).
 
 | Código FIR | Significado |
 | --- | --- |
@@ -222,8 +241,9 @@ El script ANTLR usa la herramienta oficial 4.13.2, valida su hash y regenera lex
 - [Arquitectura Hito 3](docs/ARQUITECTURA_HITO3.md): compilación separada, ejecución directa y dependencias.
 - [Especificación FIR](docs/ESPECIFICACION_IR.md): esquema, validaciones, errores y compatibilidad.
 - [Validación Fase 2](docs/VALIDACION_HITO3_FASE2.md) y [entrega Fase 2](docs/ENTREGA_HITO3_FASE2.md).
+- [Gramática Fase 3](docs/GRAMATICA_HITO3_FASE3.md), [validación Fase 3](docs/VALIDACION_HITO3_FASE3.md) y [entrega Fase 3](docs/ENTREGA_HITO3_FASE3.md).
 - [Validación Fase 1](docs/VALIDACION_HITO3_FASE1.md): entorno, resultados y evidencia real.
 - [Entrega Fase 1](docs/ENTREGA_HITO3_FASE1.md): inventario, decisiones, comandos y guía de capturas.
 - Documentos históricos: [arquitectura Hito 2](docs/ARQUITECTURA_HITO2.md), [gramática](docs/GRAMATICA_HITO2.md), [semántica](docs/SEMANTICA_HITO2.md), [plan de validación](docs/PLAN_VALIDACION_HITO2.md), [estado](docs/ESTADO_HITO2.md) y [entrega](docs/ENTREGA_HITO2.md).
 
-Agrupaciones, agregaciones, múltiples fuentes, JOIN y paginación corresponden a las fases posteriores.
+La Fase 4 tratará la paginación y la configuración explícita de orígenes. La Fase 5 se reserva para la validación y el cierre.

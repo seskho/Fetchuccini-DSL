@@ -2,26 +2,36 @@
 
 import math
 
+from src.scope_resolution import processing_scope, reference_name, resolve_field
+
 from .errors import FetchucciniRuntimeError
 
 
 def processing_types(plan):
-    return {
-        **{field.alias: field.declared_type for field in plan.fields},
-        **{field.alias: field.inferred_type for field in plan.derived_fields},
-    }
+    return processing_scope(plan)
+
+
+def result_types(plan):
+    types = processing_types(plan)
+    if plan.group_by or plan.aggregates:
+        return {
+            **{key.output_name: types[resolve_field(reference_name(key.source_reference), types)]
+               for key in plan.group_by},
+            **{field.alias: field.inferred_type for field in plan.aggregates},
+        }
+    return types
 
 
 def output_columns(plan):
     if plan.projection is not None:
         return tuple(item.output_name for item in plan.projection)
-    return tuple(field.alias for field in (*plan.fields, *plan.derived_fields))
+    return tuple(result_types(plan))
 
 
 def output_types(plan):
-    types = processing_types(plan)
+    types = result_types(plan)
     if plan.projection is not None:
-        return {item.output_name: types[item.source_name] for item in plan.projection}
+        return {item.output_name: types[resolve_field(item.source_name, types)] for item in plan.projection}
     return types
 
 
@@ -29,7 +39,11 @@ def project_records(plan, records):
     names = output_columns(plan)
     if len(names) != len(set(names)):
         raise FetchucciniRuntimeError("La proyección contiene alias de salida duplicados.", "R06")
-    sources = tuple(item.source_name for item in plan.projection) if plan.projection is not None else names
+    try:
+        types = result_types(plan)
+        sources = tuple(resolve_field(item.source_name, types) for item in plan.projection) if plan.projection is not None else names
+    except KeyError as error:
+        raise FetchucciniRuntimeError("La proyección referencia un campo no disponible o ambiguo.", "R06") from error
     result = []
     for index, record in enumerate(records, start=1):
         try:

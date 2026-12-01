@@ -2,7 +2,7 @@
 
 ## Identidad y propósito
 
-FIR es la representación intermedia estructurada de Fetchuccini. Admite **v1** y **v2** con extensión convencional `.fir.json`. El modelo en memoria usa las dataclasses de `src/ir/models.py`. El lector admite un BOM UTF-8 opcional y la escritura utiliza UTF-8 legible.
+FIR es la representación intermedia estructurada de Fetchuccini. Admite **v1**, **v2** y **v3** con extensión convencional `.fir.json`. El modelo en memoria usa las dataclasses de `src/ir/models.py`. El lector admite un BOM UTF-8 opcional y la escritura utiliza UTF-8 legible.
 
 El plan guarda la fuente web, los contextos EACH, los campos, la expresión WHERE y el destino de exportación. Es información suficiente para ejecutar una consulta sin leer el `.wf` original ni importar ANTLR. No contiene código Python pendiente de evaluación ni una copia de la fuente que deba recompilarse.
 
@@ -38,7 +38,7 @@ FIR no es código máquina, LLVM IR ni un ejecutable nativo. La adecuación acad
 
 Este es un documento completo de ejemplo de esquema, no una captura ni un resultado inventado de compilación. Las posiciones cero son los valores predeterminados permitidos por los modelos. Una compilación real conserva sus propias líneas y columnas.
 
-El objeto raíz contiene **exactamente** `ir_version` y `plan`. La versión debe ser el entero 1; `true` no es un entero válido para esta regla. `plan` debe ser un nodo ExecutionPlan. No se admiten propiedades desconocidas ni claves JSON duplicadas.
+El objeto raíz contiene **exactamente** `ir_version` y `plan`. En el esquema histórico mostrado, la versión es el entero 1. Las versiones admitidas son los enteros 1, 2 y 3. Un booleano no es una versión válida. `plan` debe ser un nodo ExecutionPlan. No se admiten propiedades desconocidas ni claves JSON duplicadas.
 
 ## Tipos y convenciones
 
@@ -104,7 +104,7 @@ Los tipos se validan con las mismas reglas que el Visitor semántico. Un identif
 
 El árbol define la precedencia y agrupación; no hace falta almacenar paréntesis como nodos separados. El runtime evalúa de izquierda a derecha con cortocircuito. Una comparación única se representa como Comparison, no mediante un AND/OR con un único hijo.
 
-### Operand nodes
+### Nodos operando
 
 | Nodo | Propiedades exactas | Regla |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ El envoltorio JSON, los objetos auxiliares y las listas no añaden niveles de no
 
 Un límite excedido se reporta de forma controlada. Hay además una comprobación previa de contenedores JSON, coherente con la profundidad de nodos, antes del lector recursivo. La lectura y reconstrucción traducen límites de recursión a diagnóstico, sin traceback esperado para el usuario.
 
-La validación estructural comprueba propiedades exactas, clases/tipos, posiciones, números y posiciones permitidas de cada nodo. La semántica comprueba alias, fuentes, selectores, patrones, argumentos, tipos, referencias, operadores y EXPORT. Un documento manual no puede eludir S01-S08.
+La validación estructural comprueba propiedades exactas, clases, tipos, posiciones, números y posiciones permitidas de cada nodo. La semántica comprueba alias, fuentes, selectores, patrones, argumentos, tipos, referencias, operadores y EXPORT. FIR v3 aplica las reglas S01-S19 actuales sin invalidar retroactivamente los esquemas y palabras reservadas históricos.
 
 La carga FIR completa su validación antes de leer HTML, realizar HTTP o escribir resultados. La URL válida no autoriza un origen: el cliente HTTP aplica después su política de destinos públicos y orígenes admitidos. Las rutas de HTML local proceden de la CLI/API explícita, no del FIR. Quien construya dataclasses manualmente debe validarlas con `validate_plan` antes de invocar el runtime; ese contrato no equivale a ejecutar datos arbitrarios sin validación.
 
@@ -228,12 +228,12 @@ Todos exponen `phase="ir"`, código, mensaje y `path` estructural cuando está d
 | Código | Categoría | Ejemplos |
 | --- | --- | --- |
 | IR01 | Lectura y JSON | Archivo ausente/ilegible, UTF-8 inválido, JSON malformado. |
-| IR02 | Versión incompatible | ir_version 99, booleano o valor que no sea uno de los enteros 1 y 2. |
+| IR02 | Versión incompatible | ir_version 99, booleano o valor que no sea uno de los enteros 1, 2 y 3. |
 | IR03 | Esquema y valores estructurales | Raíz incorrecta, propiedad ausente/desconocida, claves duplicadas, nodo desconocido, booleano numérico, número no finito o posición inválida. |
 | IR04 | Semántica | Alias duplicado, referencia inexistente, CSS/regex inválidos, tipo/operador incompatible o ruta insegura. |
 | IR05 | Recursos | Tamaño, profundidad, nodos o recursión excedidos. |
 
-La ausencia de `ir_version` pertenece al esquema incompleto (IR03); un `ir_version` presente pero no admitido produce IR02. Cuando se conoce una regla S01-S08, el mensaje IR04 puede conservarla como información complementaria sin modificar ese código histórico.
+La ausencia de `ir_version` pertenece al esquema incompleto (IR03). Un `ir_version` presente pero no admitido produce IR02. Cuando se conoce una regla S01-S19, el mensaje IR04 conserva ese código como información complementaria.
 
 Un ejemplo de ruta es `plan.filter_expression.operands[1].left`. Los diagnósticos no inventan línea/columna del JSON ni del programa original. Los conflictos entre el FIR y el destino EXPORT se bloquean antes de cualquier ejecución.
 
@@ -241,7 +241,11 @@ Un ejemplo de ruta es `plan.filter_expression.operands[1].left`. Los diagnóstic
 
 Los documentos versión 1 exportados por el Hito 2 usan estos mismos nombres de nodos y propiedades. Pueden cargarse aunque su extensión sea `.json`; deben satisfacer las validaciones ahora comprobadas. Que un JSON haya sido escrito por una herramienta no exime a su contenido de validación.
 
-La Fase 2 introduce v2 para operaciones nuevas. Al compilar, un plan con esas operaciones selecciona v2. Una consulta que solo usa operaciones históricas sigue generando v1. Al cargar y volver a guardar un documento se conserva su versión, incluso si es un v2 sin operaciones nuevas. Un plan v1 histórico utiliza las reservadas de v1. Un alias como SELECT puede seguir ejecutándose desde ese artefacto. Al recompilar la fuente, rige el léxico actual.
+La selección automática usa la versión mínima que representa todas las operaciones. Una consulta que solo usa operaciones históricas genera v1. DERIVE, proyección, nuevos filtros, ordenamiento o límites seleccionan v2. Fuentes nombradas, referencias cualificadas, uniones, agrupación, agregaciones o HAVING requieren v3. Una agregación global tradicional también genera v3.
+
+Al cargar y volver a guardar un documento se conserva su versión mediante un metadato interno que no se añade al nodo JSON. Esa versión se conserva incluso si el plan utiliza solo un subconjunto de operaciones. Un metadato v1 o v2 no permite omitir funciones de una versión superior. La serialización rechaza ese estado como IR03 en `plan.ir_version`.
+
+Cada versión utiliza sus palabras reservadas. SELECT puede seguir siendo un alias de FIR v1. SOURCE, SUM o GROUP pueden seguir siendo alias en artefactos anteriores donde aún no eran reservados. Al recompilar la fuente rige el léxico actual y esos alias pueden requerir renombramiento. La detección de versión recorre también expresiones anidadas, de modo que una referencia cualificada dentro de una función no pasa inadvertida.
 
 La IR no guarda credenciales, rutas absolutas del equipo ni secretos. EXPORT conserva nombres relativos. Los presupuestos y la reconstrucción explícita no convierten a FIR en un sandbox universal; se mantienen las limitaciones reales de regex, red, CPU y sistema de archivos documentadas en la arquitectura.
 
@@ -357,4 +361,330 @@ El plan calcula la longitud de títulos presentes, deduplica las longitudes, ord
 }
 ```
 
-Para obtener un artefacto real con posiciones del compilador, se puede compilar `examples/advanced_local.wf`. El lector aplica 5 MiB, 128 niveles de nodos y 100 000 nodos a ambas versiones. El lector JSON permite hasta 13 propiedades antes de comprobar las propiedades exactas por versión. La suite prueba ida y vuelta, falsificación de tipos, nombres reservados históricos y ejecución sin ANTLR. [Pruebas de FIR v2](../tests/test_ir_v2.py).
+Para obtener un artefacto real con posiciones del compilador, se puede compilar `examples/advanced_local.wf`. Los límites compartidos son 5 MiB, 128 niveles de nodos y 100 000 nodos. El lector admite como máximo 19 propiedades por objeto conforme al esquema más amplio y después comprueba las propiedades exactas de cada versión. Los esquemas v1 y v2 conservan sus 7 y 13 propiedades de ExecutionPlan. La suite prueba ida y vuelta, falsificación de tipos, nombres reservados históricos y ejecución sin ANTLR. [Pruebas de FIR v2](../tests/test_ir_v2.py).
+
+## Esquema FIR v3
+
+ExecutionPlan v3 contiene las 13 propiedades de v2 más las seis siguientes. En total son **19 propiedades contando `node`**, todas obligatorias. El metadato interno de versión no forma parte del nodo serializado.
+
+| Propiedad adicional | Tipo | Regla |
+| --- | --- | --- |
+| `sources` | Lista de SourcePlan | Vacía en modalidad tradicional. De 1 a 16 fuentes en modalidad nombrada. |
+| `base_source` | Cadena o null | Nombre de la fuente inicial en modalidad SOURCE. Null en la tradicional. |
+| `joins` | Lista de JoinPlan | Uniones en orden de incorporación de fuentes. |
+| `group_by` | Lista de GroupKeyPlan | Claves de agrupación y nombres resultantes, en orden. |
+| `aggregates` | Lista de AggregateFieldPlan | Agregaciones calculadas sobre el ámbito anterior a agrupar. |
+| `having_expression` | Filtro o null | Se evalúa sobre claves y alias agregados. Requiere GROUP BY o AGGREGATE. |
+
+### Dos modalidades excluyentes
+
+En una consulta tradicional se mantienen `source_url` como cadena HTTP(S), `each_selector` como selector o null y `fields` como lista no vacía. `sources` y `joins` son listas vacías y `base_source` es null. Esa modalidad puede agrupar o agregar sin declarar fuentes nombradas.
+
+En modalidad SOURCE, todas las definiciones residen en `sources`. Los valores tradicionales son exactamente `source_url: null`, `each_selector: null` y `fields: []`. `base_source` referencia una fuente declarada. Cada fuente participa una sola vez como inicial o como destino de JOIN. Una fuente sin utilizar, una incorporación repetida o un estado que mezcla ambas modalidades produce IR04 con S12.
+
+El esquema v3 permite null en `source_url` únicamente para representar esa modalidad. La validación semántica rechaza los estados incoherentes. Los esquemas históricos v1 y v2 siguen exigiendo una URL textual y no aceptan las seis propiedades nuevas.
+
+### Nodos nuevos
+
+Además de `node`, cada nodo exige exactamente las propiedades indicadas. Todas las posiciones son enteros no negativos, sin confundir booleanos con enteros.
+
+| Nodo | Propiedades y tipos | Restricciones |
+| --- | --- | --- |
+| `QualifiedIdentifier` | `source`: cadena, `name`: cadena | Dos identificadores simples válidos de v3. No se admite esconder `fuente.campo` dentro de un nodo Identifier simple. |
+| `SourcePlan` | `name`: cadena, `source_url`: cadena, `each_selector`: cadena o null, `fields`: lista FieldPlan, `line`, `column` | Nombre único y válido. URL, CSS y extractores se validan por fuente. Cada fuente necesita al menos un campo. |
+| `JoinPlan` | `join_type`: cadena, `source_name`: cadena, `left_key`, `right_key`: referencias, `line`, `column`, `operator`: cadena | Tipo INNER o LEFT, operador exactamente `==`. Una clave corresponde al conjunto incorporado y la otra a la fuente nueva. |
+| `GroupKeyPlan` | `source_reference`: referencia, `output_name`: cadena, `line`, `column` | Campo disponible antes de agrupar, sin repetir identidad ni nombre de salida. |
+| `AggregateCall` | `function_name`: cadena, `argument`: referencia o null, `count_all`: booleano, `line`, `column` | Función COUNT, SUM, AVG, MIN o MAX y configuración de argumento coherente. |
+| `AggregateFieldPlan` | `alias`: cadena, `call`: AggregateCall, `inferred_type`: cadena, `line`, `column` | Alias de salida no duplicado. Su tipo se recalcula y se compara con el almacenado. |
+
+Una referencia estructural es Identifier o QualifiedIdentifier. Las claves de JOIN se admiten como referencias en el esquema para informar S14 cuando el nodo es un Identifier sin cualificar. Los literales y las funciones no son claves de JOIN, GROUP BY ni argumentos de agregación y se rechazan en estructura.
+
+`QualifiedIdentifier` también puede aparecer en operandos de WHERE, expresiones DERIVE y argumentos de funciones escalares. Los filtros siguen sin admitir llamadas directas a funciones. Los valores de IN siguen siendo exclusivamente literales STRING o NUMBER.
+
+`ProjectionItem.source_name` y `OrderItem.field_name` conservan el tipo cadena de los modelos existentes. La primera puede representar una referencia como `productos.codigo`. La segunda debe corresponder al esquema final disponible. Esto no autoriza puntos dentro de `Identifier.name`, ni partes compuestas dentro de `QualifiedIdentifier.source` o `.name`.
+
+### Validación de fuentes y ámbitos
+
+Los campos de cada SourcePlan se verifican con S01, S03, S04, S05 y S06. El mismo alias en fuentes diferentes es válido. Dentro de una fuente debe ser único. Los nombres de fuente duplicados producen S11 y sus usos inexistentes, prematuros, repetidos o ausentes producen S12.
+
+Las referencias simples se resuelven contra el conjunto disponible. Si coinciden con varias fuentes producen S13 y deben cualificarse. Las claves de JOIN conservan su identidad de fuente. Cambiar el operador, usar claves sin cualificar, comparar tipos explícitos incompatibles o no incorporar correctamente el lado nuevo produce S14.
+
+GROUP BY y AGGREGATE generan un esquema nuevo. HAVING y SELECT solo pueden usar sus claves y alias agregados. Una columna individual eliminada al agrupar produce S17. ORDER BY sigue validándose sobre la salida y conserva S10.
+
+### Firmas y coherencia de agregación
+
+| Llamada | `argument` | `count_all` | `inferred_type` válido |
+| --- | --- | --- | --- |
+| COUNT(*) | null | true | NUMBER |
+| COUNT(campo) | Referencia disponible | false | NUMBER |
+| SUM(campo) | Referencia NUMBER o AUTO | false | NUMBER |
+| AVG(campo) | Referencia NUMBER o AUTO | false | NUMBER |
+| MIN(campo) | Referencia STRING, NUMBER o AUTO | false | Tipo del argumento |
+| MAX(campo) | Referencia STRING, NUMBER o AUTO | false | Tipo del argumento |
+
+`count_all: true` no puede coexistir con un argumento y solo corresponde a COUNT. Una función desconocida, argumento no admitido, referencia a un agregado anterior o tipo inferido falsificado se rechaza con IR04 y S16. Las agregaciones consultan el ámbito previo, no un esquema de símbolos confiado desde el JSON. DERIVE conserva también la comprobación de sus tipos inferidos.
+
+### Límites y ejecución independiente
+
+Los 5 MiB, 128 niveles de nodos y 100 000 nodos no cambian. SourcePlan, QualifiedIdentifier, JoinPlan, GroupKeyPlan, AggregateCall y AggregateFieldPlan cuentan como nodos tipados. Las listas que los contienen no suman niveles. Por ejemplo, ExecutionPlan, SourcePlan y FieldPlan alcanzan niveles 1, 2 y 3.
+
+El recorrido de esquema y la comprobación de referencias son iterativos. El lector mantiene la detección de duplicados, UTF-8 inválido, números no finitos y anidamiento excesivo. El límite de propiedades por objeto se deriva del esquema mayor, sin convertir el lector en permisivo. La reconstrucción solo instancia las clases registradas.
+
+La carga valida FIR v3 antes de HTTP, lectura de HTML explícito o exportación. Ningún SourcePlan contiene rutas locales de HTML ni habilita orígenes HTTP. Las asignaciones de archivos proceden exclusivamente de la CLI o API. Las URL siguen sometidas a la misma política de red al ejecutar cada fuente.
+
+El cargador y las reglas de dominio no importan ANTLR, el compilador, los generados, el Visitor o PlanBuilder. V1, v2 y v3 utilizan el mismo runtime. FIR continúa siendo código intermedio propio, sin equipararse a LLVM IR o código máquina.
+
+### Ejemplos completos generados por la CLI
+
+Los dos documentos siguientes se copiaron de archivos generados realmente con estos comandos desde la raíz del repositorio. Sus posiciones corresponden a los ejemplos versionados y no se inventaron.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.cli compile examples/group_local.wf
+.\.venv\Scripts\python.exe -m src.cli compile examples/join_local.wf
+```
+
+#### Agrupación tradicional
+
+Fuente: [examples/group_local.wf](../examples/group_local.wf). Artefacto: `outputs/compiled/group_local.fir.json`.
+
+```json
+{
+  "ir_version": 3,
+  "plan": {
+    "node": "ExecutionPlan",
+    "source_url": "https://books.toscrape.com/",
+    "each_selector": "article.product_pod",
+    "fields": [
+      {
+        "node": "FieldPlan",
+        "alias": "categoria",
+        "extractor_type": "text",
+        "selector": ".categoria",
+        "extractor_argument": null,
+        "declared_type": "STRING",
+        "line": 4,
+        "column": 4
+      },
+      {
+        "node": "FieldPlan",
+        "alias": "disponibilidad",
+        "extractor_type": "text",
+        "selector": ".availability",
+        "extractor_argument": null,
+        "declared_type": "STRING",
+        "line": 5,
+        "column": 4
+      }
+    ],
+    "filter_expression": null,
+    "export_format": "JSON",
+    "export_path": "relacional/grupos.json",
+    "derived_fields": [],
+    "projection": null,
+    "distinct": false,
+    "order_by": [],
+    "limit": null,
+    "offset": 0,
+    "sources": [],
+    "base_source": null,
+    "joins": [],
+    "group_by": [
+      {
+        "node": "GroupKeyPlan",
+        "source_reference": {
+          "node": "Identifier",
+          "name": "categoria"
+        },
+        "output_name": "seccion",
+        "line": 7,
+        "column": 9
+      },
+      {
+        "node": "GroupKeyPlan",
+        "source_reference": {
+          "node": "Identifier",
+          "name": "disponibilidad"
+        },
+        "output_name": "disponibilidad",
+        "line": 7,
+        "column": 31
+      }
+    ],
+    "aggregates": [],
+    "having_expression": null
+  }
+}
+```
+
+#### Fuentes nombradas e INNER JOIN
+
+Fuente: [examples/join_local.wf](../examples/join_local.wf). Artefacto: `outputs/compiled/join_local.fir.json`.
+
+```json
+{
+  "ir_version": 3,
+  "plan": {
+    "node": "ExecutionPlan",
+    "source_url": null,
+    "each_selector": null,
+    "fields": [],
+    "filter_expression": null,
+    "export_format": "JSON",
+    "export_path": "relacional/inner.json",
+    "derived_fields": [],
+    "projection": [
+      {
+        "node": "ProjectionItem",
+        "source_name": "productos.codigo",
+        "output_name": "codigo",
+        "line": 24,
+        "column": 7
+      },
+      {
+        "node": "ProjectionItem",
+        "source_name": "nombre",
+        "output_name": "nombre",
+        "line": 24,
+        "column": 25
+      },
+      {
+        "node": "ProjectionItem",
+        "source_name": "inventario.stock",
+        "output_name": "stock",
+        "line": 24,
+        "column": 33
+      }
+    ],
+    "distinct": false,
+    "order_by": [],
+    "limit": null,
+    "offset": 0,
+    "sources": [
+      {
+        "node": "SourcePlan",
+        "name": "productos",
+        "source_url": "https://example.com/productos",
+        "each_selector": ".producto",
+        "fields": [
+          {
+            "node": "FieldPlan",
+            "alias": "codigo",
+            "extractor_type": "text",
+            "selector": ".codigo",
+            "extractor_argument": null,
+            "declared_type": "STRING",
+            "line": 5,
+            "column": 8
+          },
+          {
+            "node": "FieldPlan",
+            "alias": "nombre",
+            "extractor_type": "text",
+            "selector": ".nombre",
+            "extractor_argument": null,
+            "declared_type": "STRING",
+            "line": 6,
+            "column": 8
+          },
+          {
+            "node": "FieldPlan",
+            "alias": "categoria",
+            "extractor_type": "text",
+            "selector": ".categoria",
+            "extractor_argument": null,
+            "declared_type": "STRING",
+            "line": 7,
+            "column": 8
+          },
+          {
+            "node": "FieldPlan",
+            "alias": "precio",
+            "extractor_type": "text",
+            "selector": ".precio",
+            "extractor_argument": null,
+            "declared_type": "NUMBER",
+            "line": 8,
+            "column": 8
+          }
+        ],
+        "line": 1,
+        "column": 7
+      },
+      {
+        "node": "SourcePlan",
+        "name": "inventario",
+        "source_url": "https://example.com/inventario",
+        "each_selector": ".item",
+        "fields": [
+          {
+            "node": "FieldPlan",
+            "alias": "codigo",
+            "extractor_type": "text",
+            "selector": ".codigo",
+            "extractor_argument": null,
+            "declared_type": "STRING",
+            "line": 16,
+            "column": 8
+          },
+          {
+            "node": "FieldPlan",
+            "alias": "stock",
+            "extractor_type": "text",
+            "selector": ".stock",
+            "extractor_argument": null,
+            "declared_type": "NUMBER",
+            "line": 17,
+            "column": 8
+          },
+          {
+            "node": "FieldPlan",
+            "alias": "proveedor",
+            "extractor_type": "text",
+            "selector": ".proveedor",
+            "extractor_argument": null,
+            "declared_type": "STRING",
+            "line": 18,
+            "column": 8
+          }
+        ],
+        "line": 12,
+        "column": 7
+      }
+    ],
+    "base_source": "productos",
+    "joins": [
+      {
+        "node": "JoinPlan",
+        "join_type": "INNER",
+        "source_name": "inventario",
+        "left_key": {
+          "node": "QualifiedIdentifier",
+          "source": "productos",
+          "name": "codigo"
+        },
+        "right_key": {
+          "node": "QualifiedIdentifier",
+          "source": "inventario",
+          "name": "codigo"
+        },
+        "line": 23,
+        "column": 0,
+        "operator": "=="
+      }
+    ],
+    "group_by": [],
+    "aggregates": [],
+    "having_expression": null
+  }
+}
+```
+
+### Reproducción y pruebas
+
+Las muestras JSON de este documento se vuelven a validar con `plan_from_dict` y `plan_to_dict`. La prueba de FIR v3 conserva versiones anteriores, propiedades exactas, posiciones, determinismo, ámbitos y diagnósticos, además de límites de profundidad, nodos y bytes.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_ir_v3.py tests/test_ir_v2.py tests/test_ir_validation.py tests/test_ir_serialization.py -q
+```
+
+[Pruebas de FIR v3](../tests/test_ir_v3.py). La ejecución independiente y la equivalencia con la consulta directa se documentan en la validación de la Fase 3, con archivos y conteos reales separados de esta especificación.

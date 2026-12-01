@@ -19,6 +19,31 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by FetchucciniParser#sourceBlock.
+    def visitSourceBlock(self, ctx:FetchucciniParser.SourceBlockContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#fromClause.
+    def visitFromClause(self, ctx:FetchucciniParser.FromClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#joinClause.
+    def visitJoinClause(self, ctx:FetchucciniParser.JoinClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#joinType.
+    def visitJoinType(self, ctx:FetchucciniParser.JoinTypeContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#fieldReference.
+    def visitFieldReference(self, ctx:FetchucciniParser.FieldReferenceContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by FetchucciniParser#fetchClause.
     def visitFetchClause(self, ctx:FetchucciniParser.FetchClauseContext):
         return self.visitChildren(ctx)
@@ -176,6 +201,46 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
 
     # Visit a parse tree produced by FetchucciniParser#orderItem.
     def visitOrderItem(self, ctx:FetchucciniParser.OrderItemContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#groupByClause.
+    def visitGroupByClause(self, ctx:FetchucciniParser.GroupByClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#groupItem.
+    def visitGroupItem(self, ctx:FetchucciniParser.GroupItemContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#aggregateClause.
+    def visitAggregateClause(self, ctx:FetchucciniParser.AggregateClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#aggregateDef.
+    def visitAggregateDef(self, ctx:FetchucciniParser.AggregateDefContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#aggregateCall.
+    def visitAggregateCall(self, ctx:FetchucciniParser.AggregateCallContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#aggregateName.
+    def visitAggregateName(self, ctx:FetchucciniParser.AggregateNameContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#aggregateArgument.
+    def visitAggregateArgument(self, ctx:FetchucciniParser.AggregateArgumentContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#havingClause.
+    def visitHavingClause(self, ctx:FetchucciniParser.HavingClauseContext):
         return self.visitChildren(ctx)
 
 

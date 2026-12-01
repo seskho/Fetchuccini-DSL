@@ -1,8 +1,8 @@
-# Arquitectura del Hito 3, Fase 2
+# Arquitectura del Hito 3, Fase 3
 
 ## Dos etapas independientes
 
-La Fase 1 hizo persistente `ExecutionPlan` mediante FIR v1. La Fase 2 amplía el modelo con transformaciones, filtros y operaciones sobre columnas. La compilación consume fuente `.wf` y la ejecución independiente reconstruye el plan desde FIR v1 o v2.
+La Fase 1 hizo persistente `ExecutionPlan` mediante FIR v1. La Fase 2 añadió transformaciones y la Fase 3 introduce fuentes, uniones y agrupaciones. El compilador consume fuente `.wf` y la ejecución independiente reconstruye el plan desde FIR v1, v2 o v3.
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
         B --> C["Semántica y tabla de símbolos"]
         C --> D["ExecutionPlan"]
         D --> E["Validación y serialización"]
-        E --> F["Archivo FIR v1 o v2"]
+        E --> F["Archivo FIR v1, v2 o v3"]
     end
     subgraph RUN["Proceso de ejecución"]
         F --> G["Lectura JSON limitada"]
@@ -45,15 +45,16 @@ La ruta directa y `run` comparten la ejecución. La CLI y el driver histórico t
 | Módulo | Responsabilidad |
 | --- | --- |
 | `src/compiler.py` | `compile_source` y `compile_file`: lexer, parser, semántica y construcción del plan. |
-| `src/generated/` y `grammar/` | Reconocimiento del lenguaje de la Fase 2 con ANTLR 4.13.2. |
-| `src/semantic/semantic_checker.py` | Visitor, ámbitos, inferencia y doce diagnósticos semánticos con posición. |
+| `src/generated/` y `grammar/` | Reconocimiento del lenguaje de la Fase 3 con ANTLR 4.13.2. |
+| `src/semantic/semantic_checker.py` | Visitor, ámbitos, inferencia y 19 diagnósticos semánticos con posición. |
 | `src/domain_validation.py` | Reglas estáticas de URL, alias, selectores, regex, extractores, tipos, números, operadores y compatibilidad, sin ANTLR. |
 | `src/builtins.py` | Firmas de las 14 funciones y conversiones comunes. |
 | `src/processing_validation.py` | Referencias, tipos, predicados, proyección, orden y ventanas. Lo utilizan fuente y FIR. |
+| `src/relational_validation.py`, `scope_resolution.py` | Validez de uniones, fuentes y firmas de agregación. Definición de ámbitos y nombres canónicos. |
 | `src/ir/models.py` | Dataclasses de plan, campos, valores, predicados y salida. |
 | `src/ir/plan_builder.py` | Traduce el árbol sintáctico y registra las posiciones para el análisis estático. |
 | `src/ir/serialization.py` | Documento FIR, escritura, lectura y reconstrucción explícita de nodos. |
-| `src/ir/validator.py` | Esquemas v1 y v2, presupuestos de recursos y validación del plan reconstruido. |
+| `src/ir/validator.py` | Esquemas v1, v2 y v3, presupuestos de recursos y validación del plan reconstruido. |
 | `src/ir/errors.py` | `IRValidationError`, fase ir, código y ruta estructural. |
 | `src/workflow.py` | Compilación diferida, presentación de diagnósticos, ejecución compartida y colisiones entre destinos. |
 | `src/cli.py` | Subcomandos validate, compile, run y execute con argparse. |
@@ -104,7 +105,7 @@ La salida FIR se serializa antes de sustituir un archivo existente y se escribe 
 
 `compile` solo escribe FIR; `run` escribe la salida de EXPORT; `execute --emit-ir` puede escribir ambos. Se impide que FIR y EXPORT sean el mismo archivo o rutas estructuralmente incompatibles. Para archivos existentes también se comprueba identidad, evitando eludir la regla mediante un enlace duro. Al ejecutar FIR se protege específicamente su archivo de entrada.
 
-La CLI permite elegir explícitamente la ruta de lectura del FIR y del HTML local. El contenido del plan no introduce rutas de lectura arbitrarias. Las rutas de escritura permanecen relativas a la raíz autorizada y se resuelven para detectar enlaces/junctions exteriores.
+La CLI permite elegir explícitamente la ruta del HTML local mediante `--html` o un mapa completo de `--source-html`. Antes de escribir o iniciar HTTP, comprueba las asociaciones y protege los archivos de entrada, incluso cuando un enlace duro apunta al mismo archivo. Las rutas de escritura se resuelven bajo la raíz autorizada. El plan solo contiene URL y selectores de extracción.
 
 ## Errores y observabilidad
 
@@ -116,11 +117,13 @@ Los subcomandos terminan con 0 para éxito, 1 para un fallo de operación y 2 pa
 
 ```mermaid
 flowchart TD
-    A["HTML local o HTTP autorizado"] --> B["EACH y extracción"]
-    B --> C["Conversión de EXTRACT"]
+    A["Fuentes independientes por HTML local o HTTP autorizado"] --> B["EACH y EXTRACT por fuente"]
+    B --> C["Conversión, FROM y JOIN en orden"]
     C --> D["DERIVE de izquierda a derecha"]
     D --> E["WHERE con cortocircuito"]
-    E --> F["SELECT y alias finales"]
+    E --> L["GROUP BY y AGGREGATE"]
+    L --> M["HAVING sobre el esquema agrupado"]
+    M --> F["SELECT y alias finales"]
     F --> G["DISTINCT conserva la primera aparición"]
     G --> H["ORDER BY estable con nulos al final"]
     H --> I["OFFSET"]
@@ -128,14 +131,14 @@ flowchart TD
     J --> K["EXPORT atómico con esquema final"]
 ```
 
-`execution_engine.py` coordina estas etapas. `expression_engine.py` y `functions.py` evalúan los cálculos. `filter_engine.py` interpreta los predicados. `projection_engine.py` construye el esquema de salida y elimina duplicados con claves tipadas. `sort_engine.py` ordena y aplica la ventana. El exportador usa las columnas finales y puede escribir encabezados CSV aunque la ventana esté vacía.
+`execution_engine.py` coordina las etapas. `source_engine.py` obtiene documentos y reutiliza la extracción. `join_engine.py` indexa el lado derecho con claves tipadas. `aggregation_engine.py` forma grupos y calcula agregaciones sobre sus filas. WHERE y HAVING usan el mismo `filter_engine.py` con ámbitos distintos. `projection_engine.py` fija las columnas y elimina duplicados. El exportador puede escribir los encabezados aun con cero filas.
 
-El resultado conserva los conteos históricos y publica los de proyección, deduplicación, OFFSET y LIMIT. Como SELECT proyecta columnas, no altera el número de registros. La cantidad exportada es el total después de DISTINCT menos los registros omitidos y recortados por la ventana.
+El resultado conserva los conteos históricos y publica estadísticas por fuente, por unión y por agrupación. `found_count` representa las filas tras JOIN y antes de WHERE. Las descartadas por WHERE se calculan sobre esas filas. HAVING tiene sus propios conteos de grupos.
 
 ## Extensibilidad y límites
 
-FIR v2 agrega nodos y propiedades con un esquema propio. FIR v1 conserva su estructura y vocabulario. Los ámbitos de procesamiento y de salida y las firmas escalares permiten incorporar más adelante fuentes nombradas y agregaciones con contratos propios.
+FIR v3 representa fuentes, uniones y agrupaciones. FIR v1 y v2 mantienen su estructura y vocabulario. La separación entre obtención y extracción permitirá incorporar navegación por fuente después de esta fase.
 
 FIR es una representación de un DSL ejecutada por Python. La opción académica de generación intermedia requiere consulta con el docente. El cliente HTTP conserva los destinos autorizados.
 
-Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS del sistema y concurrencia hostil sobre archivos. Las pruebas ejecutan las dos versiones en procesos sin importar el compilador y comparan archivos y conteos. [Validación de la Fase 2](VALIDACION_HITO3_FASE2.md).
+Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS del sistema y concurrencia hostil sobre archivos. Los límites de 16 fuentes y 100 000 filas intermedias en JOIN acotan expansiones de datos. Las pruebas ejecutan las tres versiones en procesos sin importar el compilador y comparan archivos y conteos. [Validación de la Fase 3](VALIDACION_HITO3_FASE3.md).

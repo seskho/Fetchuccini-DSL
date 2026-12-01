@@ -34,10 +34,14 @@ def extract_field(context, field, record_index):
     return convert_field(value, field, record_index)
 
 
-def extract_records(plan, html):
+def extract_records(plan, html, *, max_records=None):
     try:
         document = parse_html(html)
         contexts = document.select(plan.each_selector) if plan.each_selector else [document]
+        if max_records is not None and len(contexts) > max_records:
+            raise FetchucciniRuntimeError(
+                f"La fuente supera el límite de {max_records} registros intermedios.", "R07",
+            )
         return [
             {field.alias: extract_field(context, field, index) for field in plan.fields}
             for index, context in enumerate(contexts, start=1)

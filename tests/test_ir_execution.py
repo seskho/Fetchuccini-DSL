@@ -50,7 +50,12 @@ def test_direct_and_loaded_fir_produce_identical_results(example, format, catalo
         {"nombre": "PYTHON BÁSICO", "seccion": "Tecnología", "costo": 18.0},
         {"nombre": "ÁLGEBRA", "seccion": "Educación", "costo": 13.5},
     ], ["encontrados: 8", "WHERE: 7", "duplicados eliminados: 1", "OFFSET: 1", "LIMIT: 2", "exportados: 3"]),
-], ids=["fir-v1", "fir-v2"])
+    ("relational_advanced.wf", {"productos": "productos_join.html", "inventario": "inventario_join.html"},
+     3, "resumen/inventario.json", [
+        {"categoria": "B", "registros": 2, "unidades": 5.0, "valor_total": 200.0},
+        {"categoria": "A", "registros": 3, "unidades": 5.0, "valor_total": 50.0},
+    ], ["encontrados: 5", "Grupos: 2", "LEFT JOIN inventario", "exportados: 2"]),
+], ids=["fir-v1", "fir-v2", "fir-v3"])
 def test_run_fir_without_source_or_antlr_in_an_independent_process(
     example, fixture, version, destination, expected, counts, tmp_path,
 ):
@@ -86,12 +91,18 @@ socket.getaddrinfo = block_network
 socket.socket.connect = block_network
 
 from src.cli import main
-status = main(["run", sys.argv[1], "--html", sys.argv[2]], output_dir=sys.argv[3])
+status = main(["run", sys.argv[1], *sys.argv[3:]], output_dir=sys.argv[2])
 assert not any(name in sys.modules for name in forbidden)
 raise SystemExit(status)
 """
+    fixtures = ROOT / "tests/fixtures"
+    if isinstance(fixture, dict):
+        input_flags = [arg for name, path in fixture.items()
+                       for arg in ("--source-html", f"{name}={fixtures / path}")]
+    else:
+        input_flags = ["--html", str(fixtures / fixture)]
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", guard, str(fir), str(ROOT / "tests/fixtures" / fixture), str(out)],
+        [sys.executable, "-X", "utf8", "-c", guard, str(fir), str(out), *input_flags],
         cwd=ROOT, check=False, capture_output=True, encoding="utf-8", timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -10,8 +10,11 @@ from src.domain_validation import (
 )
 from src.ir.models import (
     AndExpression, Comparison, ContainsExpression, FunctionCall, Identifier,
-    InExpression, IsNullExpression, NotExpression, NumberLiteral, OrExpression, StringLiteral,
+    InExpression, IsNullExpression, NotExpression, NumberLiteral, OrExpression,
+    QualifiedIdentifier, StringLiteral,
 )
+from src.relational_validation import check_grouping, check_sources
+from src.scope_resolution import AmbiguousField, reference_name, resolve_field
 
 
 MAX_ROW_BOUND = 2_147_483_647
@@ -31,6 +34,8 @@ class ProcessingAnalysis:
     derived_types: dict[str, str]
     output_types: dict[str, str]
     issues: tuple[ProcessingIssue, ...]
+    aggregate_types: dict[str, str]
+    grouped_types: dict[str, str]
 
 
 def parse_row_bound(lexeme: str) -> int:
@@ -73,30 +78,51 @@ class _ProcessingAnalyzer:
         self.plan = plan
         self.version = version
         self.check_inferred = check_inferred
-        self.processing = {}
-        for item in plan.fields:
-            self.processing.setdefault(item.alias, item.declared_type)
-        self.derived = {}
-        self.output = {}
         self.issues = []
+        self.processing = check_sources(plan, self.error, version)
+        self.initial_names = {key.split(".")[-1] for key in self.processing}
+        self.incorporated = {key.split(".", 1)[0] for key in self.processing if "." in key}
+        self.derived = {}
+        self.grouped = {}
+        self.aggregate_types = {}
+        self.after_group = False
+        self.output = {}
 
     def error(self, code, message, path, node=None):
         self.issues.append(ProcessingIssue(code, message, path, node))
 
-    def lookup(self, name, path, node):
-        if name not in self.processing:
-            self.error("S02", f"El campo '{name}' no existe en el ámbito de procesamiento.", path, node)
-        return self.processing.get(name)
+    def lookup_field(self, name, path, node, missing_code="S02"):
+        if self.after_group:
+            if name not in self.grouped:
+                self.error("S17", f"El campo '{name}' no está disponible después de agrupar.", path, node)
+                return None, None
+            return name, self.grouped[name]
+        if "." in name and name.split(".", 1)[0] not in self.incorporated:
+            self.error("S12", f"La fuente de '{name}' no está disponible.", path, node)
+            return None, None
+        try:
+            resolved = resolve_field(name, self.processing)
+        except AmbiguousField as error:
+            alternatives = ", ".join(error.alternatives)
+            self.error("S13", f"El campo '{name}' es ambiguo. Utilice {alternatives}.", path, node)
+            return None, None
+        except KeyError:
+            self.error(missing_code, f"El campo '{name}' no existe en el ámbito de procesamiento.", path, node)
+            return None, None
+        return resolved, self.processing[resolved]
 
-    def identifier(self, name, path, node):
+    def lookup(self, name, path, node):
+        return self.lookup_field(name, path, node)[1]
+
+    def identifier(self, name, path, node, code=None):
         try:
             validate_identifier(name, version=self.version)
         except DomainValidationError as error:
-            self.error(error.code, str(error), path, node)
+            self.error(code or error.code, str(error), path, node)
 
     def value_type(self, node, path, location):
-        if isinstance(node, Identifier):
-            return self.lookup(node.name, path, location)
+        if isinstance(node, (Identifier, QualifiedIdentifier)):
+            return self.lookup(reference_name(node), path, location)
         if isinstance(node, StringLiteral):
             return "STRING"
         if isinstance(node, NumberLiteral):
@@ -127,7 +153,7 @@ class _ProcessingAnalyzer:
             path = f"plan.derived_fields[{index}]"
             self.identifier(item.alias, path + ".alias", item)
             inferred = self.value_type(item.expression, path + ".expression", item)
-            if item.alias in self.processing:
+            if item.alias in self.processing or item.alias in self.initial_names:
                 self.error("S18", f"El campo calculado '{item.alias}' ya fue declarado.", path + ".alias", item)
                 continue
             self.processing[item.alias] = inferred
@@ -174,9 +200,8 @@ class _ProcessingAnalyzer:
                 except DomainValidationError as error:
                     self.error("S08", str(error), path, node)
 
-    def filters(self):
-        start = self.plan.filter_expression
-        pending = [(start, "plan.filter_expression")] if start is not None else []
+    def filters(self, start, path):
+        pending = [(start, path)] if start is not None else []
         while pending:
             node, path = pending.pop()
             if isinstance(node, (AndExpression, OrExpression)):
@@ -191,7 +216,7 @@ class _ProcessingAnalyzer:
 
     def projection_and_order(self):
         if self.plan.projection is None:
-            self.output.update(self.processing)
+            self.output.update(self.grouped if self.after_group else self.processing)
             if self.plan.distinct:
                 self.error(None, "DISTINCT requiere SELECT.", "plan.distinct")
         else:
@@ -225,21 +250,31 @@ class _ProcessingAnalyzer:
             self.error("S09", "OFFSET requiere LIMIT.", "plan.offset")
 
 
-def analyze_processing(plan, *, version=2, check_inferred=False):
-    """Valida DERIVE, WHERE y el esquema de salida en su orden de declaración."""
+def analyze_processing(plan, *, version=3, check_inferred=False):
+    """Valida los ámbitos y operaciones en su orden de procesamiento."""
     analysis = _ProcessingAnalyzer(plan, version, check_inferred)
     analysis.derive()
-    analysis.filters()
+    analysis.filters(plan.filter_expression, "plan.filter_expression")
+    if plan.group_by or plan.aggregates:
+        analysis.grouped, analysis.aggregate_types = check_grouping(
+            plan, analysis.lookup_field, analysis.identifier, analysis.error, check_inferred,
+        )
+        analysis.after_group = True
+        analysis.filters(plan.having_expression, "plan.having_expression")
+    elif plan.having_expression is not None:
+        analysis.error("S17", "HAVING requiere GROUP BY o AGGREGATE.", "plan.having_expression")
     analysis.projection_and_order()
     analysis.bounds()
     return ProcessingAnalysis(
         analysis.derived,
         {name: data_type for name, data_type in analysis.output.items() if data_type is not None},
         tuple(analysis.issues),
+        analysis.aggregate_types,
+        {name: data_type for name, data_type in analysis.grouped.items() if data_type is not None},
     )
 
 
-def validate_processing_plan(plan, *, version=2):
+def validate_processing_plan(plan, *, version=3):
     analysis = analyze_processing(plan, version=version, check_inferred=True)
     if analysis.issues:
         raise analysis.issues[0]

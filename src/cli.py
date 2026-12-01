@@ -1,4 +1,4 @@
-"""CLI de la Fase 1 con compilación y ejecución independiente de FIR."""
+"""CLI de compilación y ejecución independiente de FIR."""
 
 import argparse
 import sys
@@ -8,12 +8,12 @@ from src.ir.errors import IRValidationError
 from src.ir.serialization import export_plan, load_plan, plan_version
 from src.output_paths import resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
-from src.workflow import check_distinct_destinations, compile_query, execute_query
+from src.workflow import check_distinct_destinations, compile_query, execute_query, read_execution_inputs
 
 
 def _parser():
     parser = argparse.ArgumentParser(
-        description="Fetchuccini 1.0 · Hito 3, Fase 2",
+        description="Fetchuccini 1.0 · Hito 3, Fase 3",
         epilog="Ejemplo: python -m src.cli compile examples/catalogo_local.wf",
     )
     commands = parser.add_subparsers(dest="command", required=True, title="subcomandos")
@@ -21,7 +21,7 @@ def _parser():
     validate = commands.add_parser("validate", help="Validar una consulta",
                                    description="Analiza una consulta y construye su plan en memoria.")
     compile_cmd = commands.add_parser("compile", help="Compilar una consulta a FIR",
-                                      description="Guarda un FIR v1 o v2 según las operaciones de la consulta.")
+                                      description="Guarda un FIR v1, v2 o v3 según las operaciones de la consulta.")
     run = commands.add_parser("run", help="Ejecutar un FIR",
                               description="Carga, valida y ejecuta un archivo FIR independiente.")
     execute = commands.add_parser("execute", help="Compilar y ejecutar una consulta",
@@ -33,11 +33,14 @@ def _parser():
         command.add_argument("--tokens", action="store_true", help="Mostrar tokens reconocidos")
         command.add_argument("--verbose", action="store_true", help="Mostrar tokens, símbolos y plan")
     for command in (run, execute):
-        command.add_argument("--html", metavar="ARCHIVO", type=Path,
-                             help="Ruta de lectura a un HTML local en UTF-8")
+        local = command.add_mutually_exclusive_group()
+        local.add_argument("--html", metavar="ARCHIVO", type=Path,
+                           help="HTML local en UTF-8 para una consulta tradicional")
+        local.add_argument("--source-html", action="append", metavar="NOMBRE=ARCHIVO",
+                           help="HTML local en UTF-8, una opción por cada SOURCE")
     run.add_argument("--verbose", action="store_true", help="Mostrar la ruta y el plan FIR validado")
     run.add_argument("fir", metavar="ENTRADA.fir.json", type=Path,
-                     help="Ruta de lectura a un FIR v1 o v2 en UTF-8")
+                     help="Ruta de lectura a un FIR v1, v2 o v3 en UTF-8")
     compile_cmd.add_argument("-o", "--output", metavar="RUTA.fir.json",
                              help="Destino relativo a outputs/ (por defecto compiled/NOMBRE.fir.json)")
     execute.add_argument("--emit-ir", metavar="RUTA.fir.json",
@@ -49,12 +52,9 @@ def _parser():
     return parser
 
 
-def _emit_fir(plan, path, *, output_dir, with_execution=False):
+def _emit_fir(plan, path, *, output_dir):
     if not path.lower().endswith(".fir.json"):
         raise ValueError("El destino del FIR debe terminar en .fir.json.")
-    if with_execution:
-        destination = resolve_output_path(path, output_dir)
-        check_distinct_destinations(plan, destination, output_dir)
     written = export_plan(plan, path, output_dir)
     print(f"[OK] FIR v{plan_version(plan)}: {written}")
 
@@ -75,7 +75,13 @@ def _run_fir(args, output_dir, http_client):
     if args.verbose:
         print(f"FIR validado: {args.fir} (v{plan_version(plan)})")
         print(f"Plan: {plan!r}")
-    success, _ = execute_query(plan, html_file=args.html, output_dir=output_dir, http_client=http_client)
+    try:
+        inputs = read_execution_inputs(plan, html_file=args.html, source_files=args.source_html,
+                                       output_dir=output_dir)
+    except FetchucciniRuntimeError as error:
+        print(error)
+        return 1
+    success, _ = execute_query(plan, inputs=inputs, output_dir=output_dir, http_client=http_client)
     return 0 if success else 1
 
 
@@ -90,13 +96,32 @@ def main(argv=None, *, output_dir=None, http_client=None):
     if args.command == "validate":
         return 0
 
+    if args.command == "compile":
+        path = args.output if args.output is not None else f"compiled/{args.source.stem}.fir.json"
+        return _try_emit_fir(result.plan, path, output_dir)
+
     try:
-        if args.command == "compile":
-            path = args.output if args.output is not None else f"compiled/{args.source.stem}.fir.json"
-            _emit_fir(result.plan, path, output_dir=output_dir)
-            return 0
+        destination = None
         if args.emit_ir is not None:
-            _emit_fir(result.plan, args.emit_ir, output_dir=output_dir, with_execution=True)
+            destination = resolve_output_path(args.emit_ir, output_dir)
+            check_distinct_destinations(result.plan, destination, output_dir)
+        inputs = read_execution_inputs(result.plan, html_file=args.html, source_files=args.source_html,
+                                       output_dir=output_dir, fir_destination=destination)
+    except FetchucciniRuntimeError as error:
+        print(error)
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"[IO02] Error io al exportar IR: {error}")
+        return 1
+    if args.emit_ir is not None and _try_emit_fir(result.plan, args.emit_ir, output_dir):
+        return 1
+    success, _ = execute_query(result.plan, inputs=inputs, output_dir=output_dir, http_client=http_client)
+    return 0 if success else 1
+
+
+def _try_emit_fir(plan, path, output_dir):
+    try:
+        _emit_fir(plan, path, output_dir=output_dir)
     except IRValidationError as error:
         print(error)
         return 1
@@ -107,9 +132,7 @@ def main(argv=None, *, output_dir=None, http_client=None):
         print(f"[IO02] Error io al exportar IR: {error}")
         return 1
 
-    success, _ = execute_query(result.plan, html_file=args.html,
-                               output_dir=output_dir, http_client=http_client)
-    return 0 if success else 1
+    return 0
 
 
 if __name__ == "__main__":

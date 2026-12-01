@@ -1,0 +1,9 @@
+FETCH "https://example.com"
+EXTRACT {
+    categoria: text FROM ".categoria" AS STRING,
+    precio: text FROM ".precio" AS NUMBER
+}
+GROUP BY categoria
+AGGREGATE { cantidad: COUNT(*) }
+HAVING precio > 20
+EXPORT AS JSON TO "datos.json";
