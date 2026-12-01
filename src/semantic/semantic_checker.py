@@ -1,16 +1,18 @@
-"""Visitor semántico de Fetchuccini: tabla de símbolos y reglas S01-S08."""
+"""Visitor semántico: extracción, ámbitos e inferencia compartida con FIR."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional
 
 from src.domain_validation import (
-    DomainValidationError, validate_attribute_name, validate_comparison,
-    validate_number_literal, validate_regex, validate_selector, validate_source_url,
+    DomainValidationError, validate_attribute_name,
+    validate_regex, validate_selector, validate_source_url,
 )
 from src.generated.FetchucciniParser import FetchucciniParser
 from src.generated.FetchucciniParserVisitor import FetchucciniParserVisitor
+from src.ir.plan_builder import PlanBuilder
 from src.literals import decode_string
 from src.output_paths import validate_export_path
+from src.processing_validation import analyze_processing, parse_row_bound
 
 
 class SemanticError(Exception):
@@ -43,6 +45,8 @@ class Symbol:
     declared_type: str = "AUTO"
     selector: Optional[str] = None
     extractor_argument: Optional[str] = None
+    origin: str = "EXTRACT"
+    source_name: Optional[str] = None
 
 
 class SymbolTable:
@@ -55,11 +59,13 @@ class SymbolTable:
         self, name: str, extractor_type: str, line: int, column: int,
         declared_type: str = "AUTO", selector: Optional[str] = None,
         extractor_argument: Optional[str] = None,
+        origin: str = "EXTRACT", source_name: Optional[str] = None,
     ) -> None:
         if name in self.symbols:
             raise SemanticError(f"El campo '{name}' ya fue definido en EXTRACT", line, column, "S01")
         self.symbols[name] = Symbol(
             name, extractor_type, line, column, declared_type, selector, extractor_argument,
+            origin, source_name,
         )
 
     def lookup(self, name: str, line: int, column: int) -> Symbol:
@@ -84,17 +90,62 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
         super().__init__()
         self.symbol_table = SymbolTable()
         self.errors: List[SemanticError] = []
-        self._in_where = False
+        self.output_symbols: Dict[str, Symbol] = {}
+        self.plan = None
 
     def reset(self):
         self.symbol_table.clear()
         self.errors.clear()
-        self._in_where = False
+        self.output_symbols.clear()
+        self.plan = None
 
     def check(self, tree) -> List[SemanticError]:
         self.reset()
-        self.visit(tree)
+        query = tree.query() if isinstance(tree, FetchucciniParser.ProgramContext) else tree
+        # Las reglas del Hito 2 siguen acumulando errores independientes.
+        self.visit(query.fetchClause())
+        if query.eachClause() is not None:
+            self.visit(query.eachClause())
+        self.visit(query.extractClause())
+        self.visit(query.exportClause())
+        if query.limitClause() is not None:
+            self.visit(query.limitClause())
+        builder = PlanBuilder()
+        raw_plan = builder.visit(tree)
+        analysis = analyze_processing(raw_plan, version=2)
+        for issue in analysis.issues:
+            token = self._location(builder.locations, issue.path)
+            line = token.line if token is not None else issue.line
+            column = token.column if token is not None else issue.column
+            self.errors.append(SemanticError(str(issue), line, column, issue.code or "S08"))
+        self.plan = replace(raw_plan, derived_fields=tuple(
+            replace(item, inferred_type=analysis.derived_types.get(item.alias, "AUTO"))
+            for item in raw_plan.derived_fields
+        ))
+        for item in self.plan.derived_fields:
+            if item.alias not in self.symbol_table.symbols and item.alias in analysis.derived_types:
+                self.symbol_table.declare(
+                    item.alias, "derived", item.line, item.column, item.inferred_type,
+                    origin="DERIVE",
+                )
+        if self.plan.projection is None:
+            self.output_symbols.update(self.symbol_table.symbols)
+        else:
+            for item in self.plan.projection:
+                if item.output_name in analysis.output_types and item.output_name not in self.output_symbols:
+                    self.output_symbols[item.output_name] = Symbol(
+                        item.output_name, "projection", item.line, item.column,
+                        analysis.output_types[item.output_name], origin="SELECT", source_name=item.source_name,
+                    )
         return self.errors
+
+    @staticmethod
+    def _location(locations, path):
+        while path:
+            if path in locations:
+                return locations[path]
+            path = path.rsplit(".", 1)[0] if "." in path else ""
+        return None
 
     def _error(self, code, message, token):
         self.errors.append(SemanticError(message, token.line, token.column, code))
@@ -144,55 +195,13 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
         self._validate_selector(ctx.selector, f"del campo '{ctx.alias.text}'")
         return self.visitChildren(ctx)
 
-    def visitWhereClause(self, ctx):
-        self._in_where = True
-        result = self.visitChildren(ctx)
-        self._in_where = False
-        return result
-
-    def visitIdExpr(self, ctx):
-        if self._in_where:
-            token = ctx.ID().getSymbol()
-            try:
-                self.symbol_table.lookup(token.text, token.line, token.column)
-            except SemanticError as error:
-                self.errors.append(error)
-        return self.visitChildren(ctx)
-
-    def _expression_type(self, ctx):
-        if isinstance(ctx, FetchucciniParser.IdExprContext):
-            symbol = self.symbol_table.symbols.get(ctx.ID().getText())
-            return symbol.declared_type if symbol else None
-        if isinstance(ctx, FetchucciniParser.NumberExprContext):
-            return "NUMBER"
-        return "STRING"
-
-    def visitNumberExpr(self, ctx):
-        try:
-            validate_number_literal(float(ctx.NUMBER().getText()))
-        except DomainValidationError as error:
-            self._error("S08", str(error), ctx.start)
-        return self.visitChildren(ctx)
-
-    def visitComparison(self, ctx):
-        self.visitChildren(ctx)
-        left_type = self._expression_type(ctx.left)
-        right_type = self._expression_type(ctx.right)
-        if left_type is None or right_type is None:
-            return None  # S02 ya describe el identificador; evita errores derivados.
-        operator = ctx.relOp().getText()
-        def string_literal(expression):
-            if isinstance(expression, FetchucciniParser.StringExprContext):
-                return decode_string(expression.STRING().getText())
-            return None
-        try:
-            validate_comparison(
-                operator, left_type, right_type,
-                string_literal(ctx.left), string_literal(ctx.right),
-            )
-        except DomainValidationError as error:
-            self._error("S08", str(error), ctx.relOp().start)
-        return None
+    def visitLimitClause(self, ctx):
+        for token in (ctx.limitValue, ctx.offsetValue):
+            if token is not None:
+                try:
+                    parse_row_bound(token.text)
+                except DomainValidationError as error:
+                    self._error("S09", str(error), token)
 
     def visitExportClause(self, ctx):
         try:

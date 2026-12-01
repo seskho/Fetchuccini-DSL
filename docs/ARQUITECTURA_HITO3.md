@@ -1,8 +1,8 @@
-# Arquitectura del Hito 3, Fase 1
+# Arquitectura del Hito 3, Fase 2
 
 ## Dos etapas independientes
 
-La Fase 1 conserva `ExecutionPlan` como modelo central y completa su persistencia mediante FIR versión 1. La compilación y la ejecución tienen entradas diferentes: el compilador consume fuente `.wf`; el runtime puede consumir exclusivamente un plan reconstruido desde FIR.
+La Fase 1 hizo persistente `ExecutionPlan` mediante FIR v1. La Fase 2 amplía el modelo con transformaciones, filtros y operaciones sobre columnas. La compilación consume fuente `.wf` y la ejecución independiente reconstruye el plan desde FIR v1 o v2.
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
         B --> C["Semántica y tabla de símbolos"]
         C --> D["ExecutionPlan"]
         D --> E["Validación y serialización"]
-        E --> F["Archivo FIR .fir.json"]
+        E --> F["Archivo FIR v1 o v2"]
     end
     subgraph RUN["Proceso de ejecución"]
         F --> G["Lectura JSON limitada"]
@@ -35,10 +35,7 @@ flowchart TD
     D -->|No| F["execute_query"]
     E --> F
     F --> G["Plan ya validado por el front-end o cargador"]
-    G --> H["HTML local explícito o HTTP autorizado"]
-    H --> I["Extracción y conversión"]
-    I --> J["Filtro con cortocircuito"]
-    J --> K["Exportación atómica"]
+    G --> H["Pipeline de procesamiento y exportación"]
 ```
 
 La ruta directa y `run` comparten la ejecución. La CLI y el driver histórico también comparten `src/workflow.py`, evitando dos implementaciones divergentes del pipeline. El driver mantiene sus opciones y la tupla `(éxito, fase_fallida)`.
@@ -48,19 +45,21 @@ La ruta directa y `run` comparten la ejecución. La CLI y el driver histórico t
 | Módulo | Responsabilidad |
 | --- | --- |
 | `src/compiler.py` | `compile_source` y `compile_file`: lexer, parser, semántica y construcción del plan. |
-| `src/generated/` y `grammar/` | Reconocimiento del lenguaje existente con ANTLR 4.13.2. No se añaden construcciones de fases posteriores. |
-| `src/semantic/semantic_checker.py` | Visitor, Symbol/SymbolTable y diagnósticos S01-S08 con posición. |
+| `src/generated/` y `grammar/` | Reconocimiento del lenguaje de la Fase 2 con ANTLR 4.13.2. |
+| `src/semantic/semantic_checker.py` | Visitor, ámbitos, inferencia y doce diagnósticos semánticos con posición. |
 | `src/domain_validation.py` | Reglas estáticas de URL, alias, selectores, regex, extractores, tipos, números, operadores y compatibilidad, sin ANTLR. |
-| `src/ir/models.py` | Dataclasses de plan, campos, lógica y operandos. |
-| `src/ir/plan_builder.py` | Traducir exclusivamente el parse tree válido a esas dataclasses. |
+| `src/builtins.py` | Firmas de las 14 funciones y conversiones comunes. |
+| `src/processing_validation.py` | Referencias, tipos, predicados, proyección, orden y ventanas. Lo utilizan fuente y FIR. |
+| `src/ir/models.py` | Dataclasses de plan, campos, valores, predicados y salida. |
+| `src/ir/plan_builder.py` | Traduce el árbol sintáctico y registra las posiciones para el análisis estático. |
 | `src/ir/serialization.py` | Documento FIR, escritura, lectura y reconstrucción explícita de nodos. |
-| `src/ir/validator.py` | Esquema v1, presupuestos de recursos y reglas semánticas de la IR. |
+| `src/ir/validator.py` | Esquemas v1 y v2, presupuestos de recursos y validación del plan reconstruido. |
 | `src/ir/errors.py` | `IRValidationError`, fase ir, código y ruta estructural. |
 | `src/workflow.py` | Compilación diferida, presentación de diagnósticos, ejecución compartida y colisiones entre destinos. |
 | `src/cli.py` | Subcomandos validate, compile, run y execute con argparse. |
 | `src/driver.py` | Interfaz histórica conservada, delegando operaciones compartidas. |
 | `src/output_paths.py` | Confinamiento de escritura bajo outputs y resolución de rutas existentes. |
-| `src/runtime/` | HTTP, parseo HTML, extracción, conversión, filtros y exportación. |
+| `src/runtime/` | HTTP, selección HTML, extracción, transformación, filtrado, proyección, orden, ventana y exportación. |
 
 ## Dependencias y carga diferida
 
@@ -73,10 +72,12 @@ flowchart TD
     A --> F["ir.serialization"]
     F --> G["ir.validator"]
     G --> E
+    D --> P["processing_validation y builtins"]
+    G --> P
     G --> H["ir.models"]
     B --> I["runtime"]
     I --> H
-    I --> G
+    I --> Q["builtins"]
     F --> J["output_paths / exportador"]
     I --> J
 ```
@@ -111,10 +112,30 @@ Las fases de error son `io`, `lexical`, `syntax`, `semantic`, `ir` y `runtime`. 
 
 Los subcomandos terminan con 0 para éxito, 1 para un fallo de operación y 2 para argumentos incorrectos. Los errores esperados no producen traceback innecesario. `--verbose` en ejecución muestra el plan cargado; no solicita tokens inexistentes. El compilador controla los límites efectivos de recursión de parser/visitas con P02 de fase syntax; esto es distinto del presupuesto explícito de nodos FIR, que usa IR05.
 
+## Orden del runtime
+
+```mermaid
+flowchart TD
+    A["HTML local o HTTP autorizado"] --> B["EACH y extracción"]
+    B --> C["Conversión de EXTRACT"]
+    C --> D["DERIVE de izquierda a derecha"]
+    D --> E["WHERE con cortocircuito"]
+    E --> F["SELECT y alias finales"]
+    F --> G["DISTINCT conserva la primera aparición"]
+    G --> H["ORDER BY estable con nulos al final"]
+    H --> I["OFFSET"]
+    I --> J["LIMIT"]
+    J --> K["EXPORT atómico con esquema final"]
+```
+
+`execution_engine.py` coordina estas etapas. `expression_engine.py` y `functions.py` evalúan los cálculos. `filter_engine.py` interpreta los predicados. `projection_engine.py` construye el esquema de salida y elimina duplicados con claves tipadas. `sort_engine.py` ordena y aplica la ventana. El exportador usa las columnas finales y puede escribir encabezados CSV aunque la ventana esté vacía.
+
+El resultado conserva los conteos históricos y publica los de proyección, deduplicación, OFFSET y LIMIT. Como SELECT proyecta columnas, no altera el número de registros. La cantidad exportada es el total después de DISTINCT menos los registros omitidos y recortados por la ventana.
+
 ## Extensibilidad y límites
 
-El formato permanece en versión 1 porque utiliza los mismos modelos y nombres de propiedades. El registro explícito de nodos, el esquema y los validadores deberán cambiar conjuntamente cuando una fase nueva añada capacidades. No se aceptan propiedades desconocidas como un modo implícito de extensión.
+FIR v2 agrega nodos y propiedades con un esquema propio. FIR v1 conserva su estructura y vocabulario. Los ámbitos de procesamiento y de salida y las firmas escalares permiten incorporar más adelante fuentes nombradas y agregaciones con contratos propios.
 
-FIR es una representación propia de un DSL ejecutada por Python; no es código nativo ni LLVM IR. Su elección técnica necesita la consulta académica indicada por el docente. No se amplían en esta fase la navegación HTTP ni el lenguaje.
+FIR es una representación de un DSL ejecutada por Python. La opción académica de generación intermedia requiere consulta con el docente. El cliente HTTP conserva los destinos autorizados.
 
-Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS de sistema y concurrencia hostil sobre archivos. Los presupuestos FIR son defensas concretas de recursos, no una promesa de seguridad frente a cualquier entrada. La evidencia de desacoplamiento y equivalencia se recoge en [VALIDACION_HITO3_FASE1.md](VALIDACION_HITO3_FASE1.md).
+Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS del sistema y concurrencia hostil sobre archivos. Las pruebas ejecutan las dos versiones en procesos sin importar el compilador y comparan archivos y conteos. [Validación de la Fase 2](VALIDACION_HITO3_FASE2.md).

@@ -8,7 +8,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.ir.errors import IRValidationError
-from src.ir.serialization import export_plan
+from src.ir.serialization import export_plan, plan_version
 from src.output_paths import resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
 from src.workflow import check_distinct_destinations, compile_query, execute_query
@@ -34,7 +34,7 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
         except (OSError, ValueError, RuntimeError) as error:
             print(f"[IO02] Error io al exportar IR: {error}")
             return False, "io"
-        print(f"IR: {ir_path}")
+        print(f"IR: {ir_path} (FIR v{plan_version(result.plan)})")
     if not execute:
         print("Modo validación: no se ejecutó la consulta.")
         return True, "none"
@@ -43,7 +43,7 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Compilador y runtime de Fetchuccini, Hito 2")
+    parser = argparse.ArgumentParser(description="Compilador y runtime de Fetchuccini")
     parser.add_argument("file", help="Consulta .wf en UTF-8")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validate-only", action="store_true", help="Validar sin ejecutar (predeterminado)")

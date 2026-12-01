@@ -62,6 +62,11 @@ def execute_query(plan, *, html_file=None, output_dir=None, http_client=None):
           f"conservados tras WHERE: {execution.filtered_count}; "
           f"descartados: {execution.discarded_count}; "
           f"exportados: {execution.exported_count}.")
+    print(f"Proyectados: {execution.projected_count}; "
+          f"conservados tras DISTINCT: {execution.distinct_count}; "
+          f"duplicados eliminados: {execution.duplicates_removed}; "
+          f"omitidos por OFFSET: {execution.offset_skipped}; "
+          f"descartados por LIMIT: {execution.limit_removed}.")
     print(f"Archivo: {execution.output_path}")
     return True, "none"
 

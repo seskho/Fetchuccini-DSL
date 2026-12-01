@@ -9,7 +9,8 @@ program
     ;
 
 query
-    : fetchClause eachClause? extractClause whereClause? exportClause
+    : fetchClause eachClause? extractClause deriveClause? whereClause?
+      selectClause? orderByClause? limitClause? exportClause
     ;
 
 fetchClause
@@ -42,6 +43,29 @@ extractor
     | KW_REGEX LPAREN pattern=STRING RPAREN # RegexExtractor
     ;
 
+deriveClause
+    : KW_DERIVE LBRACE deriveDef (COMMA deriveDef)* RBRACE
+    ;
+
+deriveDef
+    : alias=ID COLON valueExpression
+    ;
+
+valueExpression
+    : expression
+    | functionCall
+    ;
+
+functionCall
+    : functionName LPAREN (valueExpression (COMMA valueExpression)*)? RPAREN
+    ;
+
+functionName
+    : KW_UPPER | KW_LOWER | KW_TRIM | KW_LENGTH | KW_REPLACE | KW_CONCAT
+    | KW_TO_NUMBER | KW_TO_STRING | KW_ROUND | KW_COALESCE
+    | KW_ADD | KW_SUB | KW_MUL | KW_DIV
+    ;
+
 whereClause
     : KW_WHERE condition
     ;
@@ -51,12 +75,37 @@ condition
     ;
 
 conditionAnd
-    : conditionPrimary (OP_AND conditionPrimary)*
+    : conditionNot (OP_AND conditionNot)*
+    ;
+
+conditionNot
+    : OP_NOT conditionNot
+    | conditionPrimary
     ;
 
 conditionPrimary
     : comparison
+    | inPredicate
+    | containsPredicate
+    | nullPredicate
     | LPAREN condition RPAREN
+    ;
+
+inPredicate
+    : operand=expression OP_IN LPAREN inLiteral (COMMA inLiteral)* RPAREN
+    ;
+
+inLiteral
+    : NUMBER
+    | STRING
+    ;
+
+containsPredicate
+    : left=expression OP_CONTAINS right=expression
+    ;
+
+nullPredicate
+    : operand=expression KW_IS OP_NOT? KW_NULL
     ;
 
 comparison
@@ -76,6 +125,26 @@ expression
     : ID        # IdExpr
     | NUMBER    # NumberExpr
     | STRING    # StringExpr
+    ;
+
+selectClause
+    : KW_SELECT KW_DISTINCT? selectItem (COMMA selectItem)*
+    ;
+
+selectItem
+    : field=ID (KW_AS alias=ID)?
+    ;
+
+orderByClause
+    : KW_ORDER KW_BY orderItem (COMMA orderItem)*
+    ;
+
+orderItem
+    : field=ID (KW_ASC | KW_DESC)?
+    ;
+
+limitClause
+    : KW_LIMIT limitValue=NUMBER (KW_OFFSET offsetValue=NUMBER)?
     ;
 
 exportClause

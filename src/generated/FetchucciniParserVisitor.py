@@ -64,6 +64,31 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by FetchucciniParser#deriveClause.
+    def visitDeriveClause(self, ctx:FetchucciniParser.DeriveClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#deriveDef.
+    def visitDeriveDef(self, ctx:FetchucciniParser.DeriveDefContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#valueExpression.
+    def visitValueExpression(self, ctx:FetchucciniParser.ValueExpressionContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#functionCall.
+    def visitFunctionCall(self, ctx:FetchucciniParser.FunctionCallContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#functionName.
+    def visitFunctionName(self, ctx:FetchucciniParser.FunctionNameContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by FetchucciniParser#whereClause.
     def visitWhereClause(self, ctx:FetchucciniParser.WhereClauseContext):
         return self.visitChildren(ctx)
@@ -79,8 +104,33 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by FetchucciniParser#conditionNot.
+    def visitConditionNot(self, ctx:FetchucciniParser.ConditionNotContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by FetchucciniParser#conditionPrimary.
     def visitConditionPrimary(self, ctx:FetchucciniParser.ConditionPrimaryContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#inPredicate.
+    def visitInPredicate(self, ctx:FetchucciniParser.InPredicateContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#inLiteral.
+    def visitInLiteral(self, ctx:FetchucciniParser.InLiteralContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#containsPredicate.
+    def visitContainsPredicate(self, ctx:FetchucciniParser.ContainsPredicateContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#nullPredicate.
+    def visitNullPredicate(self, ctx:FetchucciniParser.NullPredicateContext):
         return self.visitChildren(ctx)
 
 
@@ -106,6 +156,31 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
 
     # Visit a parse tree produced by FetchucciniParser#StringExpr.
     def visitStringExpr(self, ctx:FetchucciniParser.StringExprContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#selectClause.
+    def visitSelectClause(self, ctx:FetchucciniParser.SelectClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#selectItem.
+    def visitSelectItem(self, ctx:FetchucciniParser.SelectItemContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#orderByClause.
+    def visitOrderByClause(self, ctx:FetchucciniParser.OrderByClauseContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#orderItem.
+    def visitOrderItem(self, ctx:FetchucciniParser.OrderItemContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by FetchucciniParser#limitClause.
+    def visitLimitClause(self, ctx:FetchucciniParser.LimitClauseContext):
         return self.visitChildren(ctx)
 
 

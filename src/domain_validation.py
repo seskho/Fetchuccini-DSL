@@ -18,10 +18,17 @@ ORDER_OPERATORS = frozenset({"<", "<=", ">", ">="})
 COMPARISON_OPERATORS = ORDER_OPERATORS | {"==", "!="}
 # Mismos literales reservados que grammar/FetchucciniLexer.g4. Se distingue
 # mayúsculas de minúsculas: FETCH no es ID; fetch sí puede serlo.
-RESERVED_IDENTIFIERS = frozenset({
+RESERVED_IDENTIFIERS_V1 = frozenset({
     "FETCH", "EACH", "EXTRACT", "FROM", "WHERE", "EXPORT", "AS", "TO",
     "JSON", "CSV", "text", "attr", "regex", "NUMBER", "STRING", "AND", "OR",
 })
+RESERVED_IDENTIFIERS_V2 = RESERVED_IDENTIFIERS_V1 | frozenset({
+    "DERIVE", "SELECT", "DISTINCT", "ORDER", "BY", "ASC", "DESC", "LIMIT", "OFFSET",
+    "NOT", "IN", "CONTAINS", "IS", "NULL",
+    "UPPER", "LOWER", "TRIM", "LENGTH", "REPLACE", "CONCAT", "TO_NUMBER", "TO_STRING",
+    "ROUND", "COALESCE", "ADD", "SUB", "MUL", "DIV",
+})
+RESERVED_IDENTIFIERS = RESERVED_IDENTIFIERS_V2
 
 
 class DomainValidationError(ValueError):
@@ -74,12 +81,15 @@ def validate_source_url(value: str) -> None:
         raise invalid("El hostname de FETCH no es válido")
 
 
-def validate_identifier(value: str) -> None:
-    """Reconoce exactamente los alias que pueden producir un token ID."""
+def validate_identifier(value: str, *, version: int = 2) -> None:
+    """Respeta los identificadores históricos FIR v1 y el lexer vigente FIR v2."""
+    if type(version) is not int or version not in {1, 2}:
+        raise DomainValidationError("Versión de identificadores no admitida")
+    reserved = RESERVED_IDENTIFIERS_V1 if version == 1 else RESERVED_IDENTIFIERS_V2
     if (
         not isinstance(value, str)
         or re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", value) is None
-        or value in RESERVED_IDENTIFIERS
+        or value in reserved
     ):
         raise DomainValidationError("El alias debe ser un identificador válido y no reservado")
 

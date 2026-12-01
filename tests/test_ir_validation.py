@@ -30,8 +30,8 @@ def test_document_root_requires_an_object(root):
         plan_from_dict(root)
 
 
-@pytest.mark.parametrize("version", [0, 2, 99, "1", 1.0, True, None, [], {}])
-def test_only_integer_version_one_is_supported(version, document):
+@pytest.mark.parametrize("version", [0, 3, 99, "1", 1.0, True, None, [], {}])
+def test_unsupported_integer_or_wrongly_typed_versions_are_rejected(version, document):
     document["ir_version"] = version
     with pytest.raises(IRValidationError) as caught:
         plan_from_dict(document)

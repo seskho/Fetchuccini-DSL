@@ -1,0 +1,6 @@
+FETCH "https://books.toscrape.com/"
+EXTRACT { titulo: text FROM "h1" AS STRING, precio: text FROM ".precio" AS NUMBER }
+SELECT titulo
+ORDER BY precio DESC
+EXPORT AS JSON TO "datos.json";
+

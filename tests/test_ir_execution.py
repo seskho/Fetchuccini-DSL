@@ -40,11 +40,26 @@ def test_direct_and_loaded_fir_produce_identical_results(example, format, catalo
         assert json.loads(loaded.output_path.read_text(encoding="utf-8")) == direct.records
 
 
-def test_run_fir_without_source_or_antlr_in_an_independent_process(tmp_path):
+@pytest.mark.parametrize("example,fixture,version,destination,expected,counts", [
+    ("catalogo_local.wf", "catalogo.html", 1, "catalogo/productos.json", [
+        {"titulo": 'Álgebra, "edición" nueva', "enlace": "uno.html", "precio": 12.5, "disponibilidad": "En stock"},
+        {"titulo": "Cuentos", "enlace": None, "precio": 20.0, "disponibilidad": "En stock"},
+    ], ["encontrados: 3", "exportados: 2"]),
+    ("advanced_local.wf", "catalogo_avanzado.html", 2, "avanzados/catalogo.json", [
+        {"nombre": "HISTORIA MODERNA", "seccion": "Historia", "costo": 27.0},
+        {"nombre": "PYTHON BÁSICO", "seccion": "Tecnología", "costo": 18.0},
+        {"nombre": "ÁLGEBRA", "seccion": "Educación", "costo": 13.5},
+    ], ["encontrados: 8", "WHERE: 7", "duplicados eliminados: 1", "OFFSET: 1", "LIMIT: 2", "exportados: 3"]),
+], ids=["fir-v1", "fir-v2"])
+def test_run_fir_without_source_or_antlr_in_an_independent_process(
+    example, fixture, version, destination, expected, counts, tmp_path,
+):
     source = tmp_path / "Consulta temporal á.wf"
-    source.write_bytes((ROOT / "examples/catalogo_local.wf").read_bytes())
+    source.write_bytes((ROOT / "examples" / example).read_bytes())
     out = tmp_path / "artefactos"
     assert main(["compile", str(source), "-o", "consulta.fir.json"], output_dir=out) == 0
+    fir = out / "consulta.fir.json"
+    assert json.loads(fir.read_text(encoding="utf-8"))["ir_version"] == version
     moved_source = tmp_path / "retirado"
     source.rename(moved_source)
     assert not source.exists()
@@ -76,14 +91,10 @@ assert not any(name in sys.modules for name in forbidden)
 raise SystemExit(status)
 """
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", guard, str(out / "consulta.fir.json"), str(HTML), str(out)],
+        [sys.executable, "-X", "utf8", "-c", guard, str(fir), str(ROOT / "tests/fixtures" / fixture), str(out)],
         cwd=ROOT, check=False, capture_output=True, encoding="utf-8", timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "encontrados: 3" in result.stdout and "exportados: 2" in result.stdout
-
-    records = json.loads((out / "catalogo/productos.json").read_text(encoding="utf-8"))
-    assert [(record["titulo"], record["precio"]) for record in records] == [
-        ('Álgebra, "edición" nueva', 12.5), ("Cuentos", 20.0),
-    ]
+    assert all(phrase in result.stdout for phrase in counts)
+    assert json.loads((out / destination).read_text(encoding="utf-8")) == expected
 

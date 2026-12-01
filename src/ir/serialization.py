@@ -1,18 +1,19 @@
-"""Carga y exportación seguras de FIR v1: JSON tipado, UTF-8 y recursos acotados."""
+"""Carga y exportación seguras de FIR v1/v2, con modelos tipados y límites."""
 
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import is_dataclass, replace
 import json
 import math
 from pathlib import Path
 
 from src.ir.errors import IRValidationError
 from src.ir.models import (
-    AndExpression, Comparison, ExecutionPlan, FieldPlan, Identifier,
-    NumberLiteral, OrExpression, StringLiteral,
+    AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
+    FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression,
+    NotExpression, NumberLiteral, OrderItem, OrExpression, ProjectionItem, StringLiteral,
 )
 from src.ir.validator import (
-    IR_VERSION, MAX_IR_BYTES, MAX_PLAN_DEPTH, MAX_PLAN_NODES,
-    validate_document, validate_plan,
+    MAX_IR_BYTES, MAX_PLAN_DEPTH, MAX_PLAN_NODES, MAX_NODE_PROPERTIES,
+    node_schema, plan_version, validate_document, validate_plan,
 )
 from src.runtime.exporter import export_records
 
@@ -20,17 +21,21 @@ from src.runtime.exporter import export_records
 def plan_to_dict(plan):
     """Serializa todas las propiedades de un plan válido de manera determinista."""
     validate_plan(plan)
+    version = plan_version(plan)
 
     def encode(value):
         if is_dataclass(value):
-            return {"node": type(value).__name__,
-                    **{field.name: encode(getattr(value, field.name)) for field in fields(value)}}
+            name = type(value).__name__
+            # Cada versión tiene propiedades exactas; ir_version es metadata
+            # del objeto raíz en memoria y nunca una propiedad del nodo JSON.
+            return {"node": name,
+                    **{key: encode(getattr(value, key)) for key in node_schema(name, version)}}
         if isinstance(value, (tuple, list)):
             return [encode(item) for item in value]
         return value
 
     try:
-        document = {"ir_version": IR_VERSION, "plan": encode(plan)}
+        document = {"ir_version": version, "plan": encode(plan)}
     except RecursionError as error:
         raise IRValidationError("IR05", "Se alcanzó un límite de recursión al serializar el plan.", "plan") from error
     validate_document(document)
@@ -58,26 +63,61 @@ def export_plan(plan, path, output_dir=None):
     return export_records(destination, document, output_dir)
 
 
-def _decode_node(node):
+def _decode_node(node, version):
     """Reconstrucción explícita: ningún nombre de nodo controla importaciones."""
     name = node["node"]
     if name == "ExecutionPlan":
+        extensions = {}
+        if version == 2:
+            extensions = {
+                "derived_fields": tuple(_decode_node(field, version) for field in node["derived_fields"]),
+                "projection": (
+                    tuple(_decode_node(item, version) for item in node["projection"])
+                    if node["projection"] is not None else None
+                ),
+                "distinct": node["distinct"],
+                "order_by": tuple(_decode_node(item, version) for item in node["order_by"]),
+                "limit": node["limit"], "offset": node["offset"],
+            }
         return ExecutionPlan(
             source_url=node["source_url"], each_selector=node["each_selector"],
-            fields=tuple(_decode_node(field) for field in node["fields"]),
-            filter_expression=_decode_node(node["filter_expression"]) if node["filter_expression"] is not None else None,
+            fields=tuple(_decode_node(field, version) for field in node["fields"]),
+            filter_expression=_decode_node(node["filter_expression"], version) if node["filter_expression"] is not None else None,
             export_format=node["export_format"], export_path=node["export_path"],
+            ir_version=version, **extensions,
         )
     if name == "FieldPlan":
         return FieldPlan(**{key: value for key, value in node.items() if key != "node"})
     if name == "Comparison":
         return Comparison(
-            _decode_node(node["left"]), node["operator"], _decode_node(node["right"]),
+            _decode_node(node["left"], version), node["operator"], _decode_node(node["right"], version),
             node["line"], node["column"],
         )
     if name in {"AndExpression", "OrExpression"}:
         cls = AndExpression if name == "AndExpression" else OrExpression
-        return cls(tuple(_decode_node(operand) for operand in node["operands"]))
+        return cls(tuple(_decode_node(operand, version) for operand in node["operands"]))
+    if name == "FunctionCall":
+        return FunctionCall(node["name"], tuple(_decode_node(argument, version) for argument in node["arguments"]),
+                            node["line"], node["column"])
+    if name == "DerivedFieldPlan":
+        return DerivedFieldPlan(node["alias"], _decode_node(node["expression"], version),
+                                node["inferred_type"], node["line"], node["column"])
+    if name == "ProjectionItem":
+        return ProjectionItem(node["source_name"], node["output_name"], node["line"], node["column"])
+    if name == "OrderItem":
+        return OrderItem(node["field_name"], node["direction"], node["line"], node["column"])
+    if name == "NotExpression":
+        return NotExpression(_decode_node(node["operand"], version))
+    if name == "InExpression":
+        return InExpression(_decode_node(node["operand"], version),
+                            tuple(_decode_node(value, version) for value in node["values"]),
+                            node["line"], node["column"])
+    if name == "ContainsExpression":
+        return ContainsExpression(_decode_node(node["left"], version), _decode_node(node["right"], version),
+                                  node["line"], node["column"])
+    if name == "IsNullExpression":
+        return IsNullExpression(_decode_node(node["operand"], version), node["negated"],
+                                node["line"], node["column"])
     if name == "Identifier":
         return Identifier(node["name"])
     if name == "StringLiteral":
@@ -89,7 +129,7 @@ def plan_from_dict(data):
     """Comprueba el esquema y las reglas S01-S08, y reconstruye las dataclasses."""
     try:
         validate_document(data)
-        plan = _decode_node(data["plan"])
+        plan = _decode_node(data["plan"], data["ir_version"])
         validate_plan(plan)
         return plan
     except RecursionError as error:
@@ -110,8 +150,6 @@ def _unpack_json(raw):
     while pending:
         value, parent, key, path = pending.pop()
         if type(value) is _ObjectPairs:
-            if len(value.pairs) > 9:
-                raise IRValidationError("IR03", "El objeto contiene demasiadas propiedades para FIR v1.", path)
             result = {}
             parent[key] = result
             seen = set()
@@ -124,6 +162,8 @@ def _unpack_json(raw):
                 child_path = f"{path}.{child_key}" if path else child_key
                 if child_key in seen:
                     raise IRValidationError("IR03", f"La clave JSON '{child_key}' está duplicada.", child_path)
+                if len(seen) >= MAX_NODE_PROPERTIES:
+                    raise IRValidationError("IR03", "El objeto contiene demasiadas propiedades para los esquemas FIR.", path)
                 seen.add(child_key)
                 children.append((child, result, child_key, child_path))
             pending.extend(reversed(children))

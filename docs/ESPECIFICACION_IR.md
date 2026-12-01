@@ -2,13 +2,13 @@
 
 ## Identidad y propósito
 
-FIR es la representación intermedia estructurada de Fetchuccini. La versión de esta fase es **1** y la extensión convencional es **`.fir.json`**. Su codificación es JSON UTF-8 y su modelo en memoria continúa siendo el conjunto de dataclasses de `src/ir/models.py`. El lector admite BOM UTF-8 opcional; la escritura conserva una representación UTF-8 legible.
+FIR es la representación intermedia estructurada de Fetchuccini. Admite **v1** y **v2** con extensión convencional `.fir.json`. El modelo en memoria usa las dataclasses de `src/ir/models.py`. El lector admite un BOM UTF-8 opcional y la escritura utiliza UTF-8 legible.
 
 El plan guarda la fuente web, los contextos EACH, los campos, la expresión WHERE y el destino de exportación. Es información suficiente para ejecutar una consulta sin leer el `.wf` original ni importar ANTLR. No contiene código Python pendiente de evaluación ni una copia de la fuente que deba recompilarse.
 
 FIR no es código máquina, LLVM IR ni un ejecutable nativo. La adecuación académica de una alternativa sin LLVM debe confirmarse con el docente.
 
-## Envoltorio
+## Envoltorio y esquema histórico de FIR v1
 
 ```json
 {
@@ -228,7 +228,7 @@ Todos exponen `phase="ir"`, código, mensaje y `path` estructural cuando está d
 | Código | Categoría | Ejemplos |
 | --- | --- | --- |
 | IR01 | Lectura y JSON | Archivo ausente/ilegible, UTF-8 inválido, JSON malformado. |
-| IR02 | Versión incompatible | ir_version 99 o un valor que no sea el entero 1. |
+| IR02 | Versión incompatible | ir_version 99, booleano o valor que no sea uno de los enteros 1 y 2. |
 | IR03 | Esquema y valores estructurales | Raíz incorrecta, propiedad ausente/desconocida, claves duplicadas, nodo desconocido, booleano numérico, número no finito o posición inválida. |
 | IR04 | Semántica | Alias duplicado, referencia inexistente, CSS/regex inválidos, tipo/operador incompatible o ruta insegura. |
 | IR05 | Recursos | Tamaño, profundidad, nodos o recursión excedidos. |
@@ -241,6 +241,120 @@ Un ejemplo de ruta es `plan.filter_expression.operands[1].left`. Los diagnóstic
 
 Los documentos versión 1 exportados por el Hito 2 usan estos mismos nombres de nodos y propiedades. Pueden cargarse aunque su extensión sea `.json`; deben satisfacer las validaciones ahora comprobadas. Que un JSON haya sido escrito por una herramienta no exime a su contenido de validación.
 
-No se incrementa la versión por añadir el lector y validador. Al introducir nuevos nodos o cambiar semántica/esquema en fases posteriores se deberá decidir una nueva versión, documentar compatibilidad o migración y añadir pruebas. FIR v1 no ignora silenciosamente nodos ni propiedades futuras.
+La Fase 2 introduce v2 para operaciones nuevas. Al compilar, un plan con esas operaciones selecciona v2. Una consulta que solo usa operaciones históricas sigue generando v1. Al cargar y volver a guardar un documento se conserva su versión, incluso si es un v2 sin operaciones nuevas. Un plan v1 histórico utiliza las reservadas de v1. Un alias como SELECT puede seguir ejecutándose desde ese artefacto. Al recompilar la fuente, rige el léxico actual.
 
 La IR no guarda credenciales, rutas absolutas del equipo ni secretos. EXPORT conserva nombres relativos. Los presupuestos y la reconstrucción explícita no convierten a FIR en un sandbox universal; se mantienen las limitaciones reales de regex, red, CPU y sistema de archivos documentadas en la arquitectura.
+
+## Esquema FIR v2
+
+El envoltorio conserva las claves `ir_version` y `plan`. Con versión 2, `ExecutionPlan` conserva las seis propiedades históricas y exige las seis siguientes. La etiqueta `node` lleva el total a 13 propiedades.
+
+| Propiedad adicional | Tipo y restricciones |
+| --- | --- |
+| `derived_fields` | Lista ordenada de `DerivedFieldPlan`, vacía si se omite DERIVE. |
+| `projection` | `null` o lista no vacía de `ProjectionItem`. |
+| `distinct` | Booleano. `true` requiere `projection`. |
+| `order_by` | Lista ordenada de `OrderItem`. |
+| `limit` | `null` o entero de 0 a 2 147 483 647. |
+| `offset` | Entero del mismo rango. Un valor positivo requiere `limit`. |
+
+Los ocho nodos nuevos exigen sus propiedades exactas, además de `node`. Un operando de predicado es un identificador o literal. Una expresión de valor puede ser también una llamada.
+
+| Nodo | Propiedades | Posición admitida |
+| --- | --- | --- |
+| `FunctionCall` | `name`, `arguments`, `line`, `column` | Expresión DERIVE o argumento de otra llamada. `arguments` contiene expresiones de valor ordenadas. |
+| `DerivedFieldPlan` | `alias`, `expression`, `inferred_type`, `line`, `column` | `derived_fields`. El cargador recalcula el tipo. |
+| `ProjectionItem` | `source_name`, `output_name`, `line`, `column` | `projection`. El nombre original pertenece a procesamiento. |
+| `OrderItem` | `field_name`, `direction`, `line`, `column` | `order_by`. La dirección es ASC o DESC y el nombre pertenece a la salida. |
+| `NotExpression` | `operand` | Filtro. Su hijo es otro filtro. |
+| `InExpression` | `operand`, `values`, `line`, `column` | Filtro. `values` es una lista no vacía de literales compatibles. |
+| `ContainsExpression` | `left`, `right`, `line`, `column` | Filtro con operandos textuales compatibles. |
+| `IsNullExpression` | `operand`, `negated`, `line`, `column` | Filtro. `negated` es booleano. |
+
+El registro de nodos admite estos tipos de forma explícita. `ir_version` se conserva como metadato del modelo al cargar. Dentro del documento solo aparece en el envoltorio. Los nodos v2 y las propiedades adicionales se rechazan al declarar versión 1.
+
+### Ejemplo completo de FIR v2
+
+El plan calcula la longitud de títulos presentes, deduplica las longitudes, ordena de mayor a menor, omite la primera y exporta hasta tres. Las posiciones cero representan nodos construidos para este ejemplo de esquema.
+
+```json
+{
+  "ir_version": 2,
+  "plan": {
+    "node": "ExecutionPlan",
+    "source_url": "https://books.toscrape.com/",
+    "each_selector": "article.product_pod",
+    "fields": [
+      {
+        "node": "FieldPlan",
+        "alias": "titulo",
+        "extractor_type": "text",
+        "selector": "h3 a",
+        "extractor_argument": null,
+        "declared_type": "STRING",
+        "line": 0,
+        "column": 0
+      }
+    ],
+    "filter_expression": {
+      "node": "NotExpression",
+      "operand": {
+        "node": "IsNullExpression",
+        "operand": {
+          "node": "Identifier",
+          "name": "titulo"
+        },
+        "negated": false,
+        "line": 0,
+        "column": 0
+      }
+    },
+    "export_format": "CSV",
+    "export_path": "avanzados/ejemplo.csv",
+    "derived_fields": [
+      {
+        "node": "DerivedFieldPlan",
+        "alias": "letras",
+        "expression": {
+          "node": "FunctionCall",
+          "name": "LENGTH",
+          "arguments": [
+            {
+              "node": "Identifier",
+              "name": "titulo"
+            }
+          ],
+          "line": 0,
+          "column": 0
+        },
+        "inferred_type": "NUMBER",
+        "line": 0,
+        "column": 0
+      }
+    ],
+    "projection": [
+      {
+        "node": "ProjectionItem",
+        "source_name": "letras",
+        "output_name": "longitud",
+        "line": 0,
+        "column": 0
+      }
+    ],
+    "distinct": true,
+    "order_by": [
+      {
+        "node": "OrderItem",
+        "field_name": "longitud",
+        "direction": "DESC",
+        "line": 0,
+        "column": 0
+      }
+    ],
+    "limit": 3,
+    "offset": 1
+  }
+}
+```
+
+Para obtener un artefacto real con posiciones del compilador, se puede compilar `examples/advanced_local.wf`. El lector aplica 5 MiB, 128 niveles de nodos y 100 000 nodos a ambas versiones. El lector JSON permite hasta 13 propiedades antes de comprobar las propiedades exactas por versión. La suite prueba ida y vuelta, falsificación de tipos, nombres reservados históricos y ejecución sin ANTLR. [Pruebas de FIR v2](../tests/test_ir_v2.py).

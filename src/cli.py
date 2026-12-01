@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from src.ir.errors import IRValidationError
-from src.ir.serialization import export_plan, load_plan
+from src.ir.serialization import export_plan, load_plan, plan_version
 from src.output_paths import resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
 from src.workflow import check_distinct_destinations, compile_query, execute_query
@@ -13,7 +13,7 @@ from src.workflow import check_distinct_destinations, compile_query, execute_que
 
 def _parser():
     parser = argparse.ArgumentParser(
-        description="Fetchuccini 1.0 · Hito 3, Fase 1",
+        description="Fetchuccini 1.0 · Hito 3, Fase 2",
         epilog="Ejemplo: python -m src.cli compile examples/catalogo_local.wf",
     )
     commands = parser.add_subparsers(dest="command", required=True, title="subcomandos")
@@ -21,7 +21,7 @@ def _parser():
     validate = commands.add_parser("validate", help="Validar una consulta",
                                    description="Analiza una consulta y construye su plan en memoria.")
     compile_cmd = commands.add_parser("compile", help="Compilar una consulta a FIR",
-                                      description="Guarda el plan en un archivo FIR v1 bajo outputs/.")
+                                      description="Guarda un FIR v1 o v2 según las operaciones de la consulta.")
     run = commands.add_parser("run", help="Ejecutar un FIR",
                               description="Carga, valida y ejecuta un archivo FIR independiente.")
     execute = commands.add_parser("execute", help="Compilar y ejecutar una consulta",
@@ -37,7 +37,7 @@ def _parser():
                              help="Ruta de lectura a un HTML local en UTF-8")
     run.add_argument("--verbose", action="store_true", help="Mostrar la ruta y el plan FIR validado")
     run.add_argument("fir", metavar="ENTRADA.fir.json", type=Path,
-                     help="Ruta de lectura a un FIR v1 en UTF-8")
+                     help="Ruta de lectura a un FIR v1 o v2 en UTF-8")
     compile_cmd.add_argument("-o", "--output", metavar="RUTA.fir.json",
                              help="Destino relativo a outputs/ (por defecto compiled/NOMBRE.fir.json)")
     execute.add_argument("--emit-ir", metavar="RUTA.fir.json",
@@ -56,7 +56,7 @@ def _emit_fir(plan, path, *, output_dir, with_execution=False):
         destination = resolve_output_path(path, output_dir)
         check_distinct_destinations(plan, destination, output_dir)
     written = export_plan(plan, path, output_dir)
-    print(f"[OK] FIR v1: {written}")
+    print(f"[OK] FIR v{plan_version(plan)}: {written}")
 
 
 def _run_fir(args, output_dir, http_client):
@@ -73,7 +73,7 @@ def _run_fir(args, output_dir, http_client):
         return 1
 
     if args.verbose:
-        print(f"FIR validado: {args.fir}")
+        print(f"FIR validado: {args.fir} (v{plan_version(plan)})")
         print(f"Plan: {plan!r}")
     success, _ = execute_query(plan, html_file=args.html, output_dir=output_dir, http_client=http_client)
     return 0 if success else 1

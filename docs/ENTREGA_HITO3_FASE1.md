@@ -1,5 +1,7 @@
 # Entrega del Hito 3, Fase 1
 
+> Nota histórica de la Fase 2. La implementación de esta entrega se integró posteriormente en `hito3` con el commit `dec1035e`. Los resultados de validación de la Fase 1 corresponden a su ejecución original.
+
 ## A. Estado inicial
 
 El desarrollo se realizó en `hito3`, desde `50bd7e9`, con el Hito 2 integrado y el árbol inicialmente limpio. Se reutilizó Python 3.12.14 del entorno `.venv`, con dependencias compatibles. El 30 de noviembre de 2026, antes de los cambios, la suite aprobó 229 pruebas y excluyó una integración externa; las nueve pruebas históricas y los tres módulos ANTLR también se verificaron.

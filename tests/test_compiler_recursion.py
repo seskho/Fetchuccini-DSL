@@ -38,5 +38,6 @@ def test_visitor_recursion_is_also_a_controlled_compilation_failure(monkeypatch,
     if visitor == "semantic":
         monkeypatch.setattr(compiler.FetchucciniSemanticChecker, "check", exhausted)
     else:
-        monkeypatch.setattr(compiler, "build_plan", exhausted)
+        from src.ir.plan_builder import PlanBuilder
+        monkeypatch.setattr(PlanBuilder, "visit", exhausted)
     assert_recursion_diagnostic(compiler.compile_source(query(0)))

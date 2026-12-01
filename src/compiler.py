@@ -10,7 +10,6 @@ from antlr4.error.ErrorListener import ErrorListener
 from src.generated.FetchucciniLexer import FetchucciniLexer
 from src.generated.FetchucciniParser import FetchucciniParser
 from src.ir.models import ExecutionPlan
-from src.ir.plan_builder import build_plan
 from src.semantic.semantic_checker import FetchucciniSemanticChecker
 
 
@@ -88,7 +87,7 @@ def compile_source(source: str) -> CompilationResult:
         if errors:
             return CompilationResult(False, "semantic", errors, tokens=tokens,
                                      symbol_table=checker.symbol_table)
-        plan = build_plan(tree)
+        plan = checker.plan
     except RecursionError:
         return _recursion_failure(parser, tokens)
     return CompilationResult(True, "none", plan=plan, tokens=tokens,

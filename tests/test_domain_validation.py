@@ -5,7 +5,12 @@ import re
 import subprocess
 import sys
 
-from src.domain_validation import RESERVED_IDENTIFIERS
+import pytest
+
+from src.domain_validation import (
+    DomainValidationError, RESERVED_IDENTIFIERS, RESERVED_IDENTIFIERS_V1,
+    RESERVED_IDENTIFIERS_V2, validate_identifier,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,3 +35,21 @@ def test_domain_validation_does_not_import_antlr_or_compiler():
         encoding="utf-8", capture_output=True, timeout=20,
     )
     assert process.returncode == 0, process.stdout + process.stderr
+
+
+@pytest.mark.parametrize("identifier", sorted(RESERVED_IDENTIFIERS_V2 - RESERVED_IDENTIFIERS_V1))
+def test_fir_v1_retains_identifiers_that_became_reserved_in_v2(identifier):
+    assert validate_identifier(identifier, version=1) is None
+    with pytest.raises(DomainValidationError):
+        validate_identifier(identifier, version=2)
+    with pytest.raises(DomainValidationError):
+        validate_identifier(identifier)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_keywords_remain_reserved_in_both_versions(version):
+    for identifier in RESERVED_IDENTIFIERS_V1:
+        with pytest.raises(DomainValidationError):
+            validate_identifier(identifier, version=version)
+    assert validate_identifier("select", version=version) is None
+    assert validate_identifier("SELECTOR", version=version) is None

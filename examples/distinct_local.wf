@@ -1,0 +1,7 @@
+-- Usar --html tests/fixtures/catalogo_avanzado.html
+FETCH "https://books.toscrape.com/"
+EACH "article.product_pod"
+EXTRACT { categoria: text FROM ".categoria" AS STRING }
+SELECT DISTINCT categoria AS seccion
+EXPORT AS CSV TO "avanzados/secciones.csv";
+

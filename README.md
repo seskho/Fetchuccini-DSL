@@ -1,6 +1,6 @@
-# Fetchuccini · Hito 3, Fase 1
+# Fetchuccini · Hito 3, Fase 2
 
-Fetchuccini es el DSL declarativo de WebFetch para extraer información de HTML estático, filtrar registros y exportarlos como JSON o CSV. Esta fase convierte el plan intermedio existente en **FIR (Fetchuccini Intermediate Representation)**: un archivo JSON versionado que puede cargarse, validarse y ejecutarse en otro proceso, sin conservar el código fuente ni importar ANTLR.
+Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar información de HTML estático, filtrar registros y exportarlos como JSON o CSV. **FIR** es su representación intermedia versionada. Un proceso independiente puede cargarla y ejecutarla sin el archivo fuente ni ANTLR.
 
 ## Proyecto y estado
 
@@ -12,8 +12,8 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer información de HTML 
 | Profesor | Marco Antonio Sobrevilla Cabezudo |
 | Ciclo | 2026-2 |
 | Startup / producto | WebFetch / Fetchuccini |
-| Desarrollo actual | Hito 3, Fase 1 de cinco |
-| Rama | `hito3`, desde el Hito 2 integrado en main |
+| Desarrollo actual | Hito 3, Fase 2 de cinco |
+| Rama | `hito3`, desde la Fase 1 integrada en `dec1035e` |
 | Repositorio | [Fetchuccini-DSL](https://github.com/seskho/Fetchuccini-DSL) |
 
 | Integrante | Contribución registrada en el Hito 1 |
@@ -23,9 +23,14 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer información de HTML 
 | Landauro La Rosa, Ian Joshua | Construcciones del lenguaje y pruebas |
 | Meza Dagnino, Francesco Andre | Analizador léxico y analizador sintáctico |
 
-Se conservan las cinco construcciones, los ocho diagnósticos semánticos, los tipos y las protecciones HTTP y de archivos. Esta fase añade la carga y validación de FIR, una CLI con cuatro subcomandos y pruebas de ejecución independiente. No incorpora nuevas construcciones al lenguaje.
+| Etapa | Capacidad |
+| --- | --- |
+| Hitos 1 y 2 | `FETCH`, `EACH`, `EXTRACT`, `WHERE`, `EXPORT`, validación S01–S08 y ejecución de HTML estático. |
+| Fase 1 | FIR v1 ejecutable, validación de IR y CLI con cuatro subcomandos. |
+| Fase 2 | `DERIVE`, 14 funciones, predicados avanzados, `SELECT`, `DISTINCT`, ordenamiento y ventanas con `LIMIT` y `OFFSET`. FIR v2 representa estas operaciones. |
+| Fases posteriores | Agrupaciones, agregaciones, múltiples fuentes, uniones, paginación y cierre académico. |
 
-El estado verificado y sus resultados están en [VALIDACION_HITO3_FASE1.md](docs/VALIDACION_HITO3_FASE1.md). El [plan del Hito 3](docs/PLAN_HITO3.md) separa lo implementado de las fases posteriores. La elección técnica de IR propia con runtime Python **no implica aprobación formal del docente** de una alternativa a LLVM. No se generan en esta fase el informe final universitario, la presentación ni el video.
+La alternativa técnica de generación intermedia requiere consulta con el docente. Los resultados verificados y el alcance futuro están registrados en el [plan del Hito 3](docs/PLAN_HITO3.md) y la [validación de la Fase 2](docs/VALIDACION_HITO3_FASE2.md).
 
 ## Instalación
 
@@ -58,7 +63,7 @@ flowchart LR
 
 **Compilar** verifica el programa y genera `outputs/compiled/<nombre>.fir.json`. No realiza HTTP ni genera los datos de EXPORT. **Ejecutar un FIR** lee ese archivo, reconstruye sus dataclasses tras validar estructura y semántica y ejecuta el runtime. El FIR contiene URL, campos, filtros y destino; no necesita reanalizar el `.wf` original.
 
-FIR versión 1 mantiene el formato exportado en el Hito 2. Es código intermedio de un DSL, no código máquina, LLVM IR ni un ejecutable nativo. Su estructura completa y sus límites están en [ESPECIFICACION_IR.md](docs/ESPECIFICACION_IR.md).
+FIR v1 mantiene el formato histórico. Las consultas que usan operaciones de la Fase 2 generan v2. Al cargar y serializar un artefacto se conserva su versión. [Especificación FIR](docs/ESPECIFICACION_IR.md).
 
 ## CLI canónica
 
@@ -110,7 +115,24 @@ La ruta de lectura proporcionada a `run` y el archivo de `--html` se eligen expl
 
 `run --verbose` informa del plan cargado y su ejecución; no tiene `--tokens`, porque el código fuente no es una entrada de esa operación. Los cuatro subcomandos usan código 0 para éxito, 1 para un error de compilación/IR/IO/runtime y 2 para uso incorrecto de argumentos.
 
-El programa informa registros encontrados, conservados, descartados y exportados, y la ruta final. Los archivos del fixture tienen resultados conocidos; las cantidades de una página web se informan según la respuesta observada, sin asumir las del Hito 2.
+El programa informa los registros encontrados, conservados tras WHERE, proyectados, deduplicados, omitidos por OFFSET, recortados por LIMIT y exportados. Los archivos locales de ejemplo usan datos controlados.
+
+## Consultas de la Fase 2
+
+```powershell
+$htmlAvanzado = "tests/fixtures/catalogo_avanzado.html"
+& $pyFetch -m src.cli validate examples/advanced_local.wf --tokens
+& $pyFetch -m src.cli compile examples/advanced_local.wf
+& $pyFetch -m src.cli run outputs/compiled/advanced_local.fir.json --html $htmlAvanzado
+& $pyFetch -m src.cli execute examples/advanced_local.wf --html $htmlAvanzado
+& $pyFetch -m src.cli execute examples/filters_advanced.wf --html $htmlAvanzado
+& $pyFetch -m src.cli execute examples/distinct_local.wf --html $htmlAvanzado
+& $pyFetch -m src.cli execute examples/empty_local.wf --html $htmlAvanzado
+```
+
+El orden de cláusulas es `FETCH EACH? EXTRACT DERIVE? WHERE? SELECT? ORDER BY? LIMIT? EXPORT`. OFFSET aparece dentro de LIMIT. DERIVE evalúa sus declaraciones de izquierda a derecha y WHERE puede usar los campos calculados. SELECT fija las columnas y permite renombrarlas con AS. ORDER BY utiliza los nombres de salida, con `ASC` por defecto. DISTINCT conserva la primera fila de cada combinación proyectada. Los nulos quedan al final con ASC y DESC.
+
+El ejemplo integral combina los cálculos, un filtro sobre la oferta, la proyección y la deduplicación antes de ordenar por costo y luego por nombre. OFFSET omite la primera fila ordenada y LIMIT conserva tres. La variante vacía exporta únicamente los encabezados. [Gramática](docs/GRAMATICA_HITO3_FASE2.md) · [Funciones](docs/FUNCIONES_HITO3_FASE2.md) · [Semántica](docs/SEMANTICA_HITO3_FASE2.md).
 
 ## Lenguaje conservado
 
@@ -132,13 +154,15 @@ FETCH, EXTRACT y EXPORT son obligatorios; EACH y WHERE son opcionales. Solo se a
 
 `AS NUMBER` convierte a float finito; `AS STRING` mantiene texto. Sin anotación, AUTO conserva el texto hasta que una comparación requiere conversión numérica. Un campo STRING no participa en ordenamientos numéricos. Las comparaciones `==`, `!=`, `<`, `<=`, `>` y `>=` se validan por compatibilidad de tipos. Toda comparación con None es falsa, incluso `!=`; JSON lo representa como null y CSV como celda vacía.
 
-AND tiene mayor precedencia que OR, ambos tienen cortocircuito y se admiten paréntesis anidados. NUMBER acepta enteros/decimales negativos con el signo unido al número; `--` sigue iniciando un comentario. No existe un literal NULL ni aritmética general.
+Los paréntesis agrupan condiciones. Los predicados tienen prioridad sobre NOT, luego siguen AND y OR. AND y OR conservan el cortocircuito. `IN` compara contra literales homogéneos y `CONTAINS` busca texto respetando mayúsculas. `IS NULL` e `IS NOT NULL` comprueban ausencia. Las comparaciones ordinarias con `None` resultan falsas, por lo que NOT puede convertir ese falso en verdadero. NUMBER acepta enteros y decimales negativos. Los comentarios comienzan con `--`.
 
 Las palabras clave se escriben en mayúsculas y los extractores en minúsculas. Las cadenas usan comillas dobles y mantienen los escapes del lexer; un patrón que necesite `\d` se escribe `regex("\\d+")`. Se conservan Unicode, posiciones y agrupación al serializar FIR.
 
+Las nuevas palabras reservadas pueden exigir renombrar alias en mayúsculas al recompilar una fuente antigua. Un FIR v1 existente conserva su vocabulario histórico, incluso si tenía un alias como `SELECT`.
+
 ## Diagnósticos y validación de FIR
 
-Los diagnósticos de fuente S01-S08 se conservan: alias duplicado, campo no declarado, URL inválida, selector CSS inválido, regex inválida, atributo vacío, salida inválida y comparación incompatible. Tienen fase `semantic`, código y posición ANTLR.
+Los diagnósticos de fuente S01–S08 se conservan. La Fase 2 incorpora S09 para límites, S10 para criterios de ordenamiento, S18 para alias duplicados en DERIVE o SELECT y S19 para funciones inválidas. Los diagnósticos incluyen fase, código y posición.
 
 | Código FIR | Significado |
 | --- | --- |
@@ -197,8 +221,9 @@ El script ANTLR usa la herramienta oficial 4.13.2, valida su hash y regenera lex
 - [Plan Hito 3](docs/PLAN_HITO3.md): cinco fases y alcance actual.
 - [Arquitectura Hito 3](docs/ARQUITECTURA_HITO3.md): compilación separada, ejecución directa y dependencias.
 - [Especificación FIR](docs/ESPECIFICACION_IR.md): esquema, validaciones, errores y compatibilidad.
+- [Validación Fase 2](docs/VALIDACION_HITO3_FASE2.md) y [entrega Fase 2](docs/ENTREGA_HITO3_FASE2.md).
 - [Validación Fase 1](docs/VALIDACION_HITO3_FASE1.md): entorno, resultados y evidencia real.
 - [Entrega Fase 1](docs/ENTREGA_HITO3_FASE1.md): inventario, decisiones, comandos y guía de capturas.
 - Documentos históricos: [arquitectura Hito 2](docs/ARQUITECTURA_HITO2.md), [gramática](docs/GRAMATICA_HITO2.md), [semántica](docs/SEMANTICA_HITO2.md), [plan de validación](docs/PLAN_VALIDACION_HITO2.md), [estado](docs/ESTADO_HITO2.md) y [entrega](docs/ENTREGA_HITO2.md).
 
-Las transformaciones, funciones incorporadas, proyección, DISTINCT, nuevos filtros, ordenamiento, límites, agrupaciones, agregaciones, múltiples fuentes, JOIN y paginación corresponden a fases posteriores. No hay ejemplos que presupongan su ejecución. Los documentos y PDF anteriores permanecen como historial del proyecto.
+Agrupaciones, agregaciones, múltiples fuentes, JOIN y paginación corresponden a las fases posteriores.
