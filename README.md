@@ -1,6 +1,25 @@
-# Fetchuccini · Hito 3, Fase 4
+# Fetchuccini 1.0 · WebFetch
 
 Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar información de HTML estático, filtrar registros y exportarlos como JSON o CSV. **FIR** es su representación intermedia versionada. Un proceso independiente puede cargarla y ejecutarla sin el archivo fuente ni ANTLR.
+
+## Ejecutar una consulta
+
+Con las dependencias instaladas, el flujo habitual es un solo comando:
+
+```powershell
+$pyFetch = ".\.venv\Scripts\python.exe"
+& $pyFetch -m src.cli execute examples/books_demo.wf
+```
+
+`execute` analiza la consulta una sola vez, valida sus entradas, ejecuta el plan y exporta los resultados. **No es necesario ejecutar `validate` previamente.** Una consulta incorrecta se detiene antes de HTTP o exportación.
+
+Para probar el mismo flujo sin internet:
+
+```powershell
+& $pyFetch -m src.cli execute examples/catalogo_local.wf --html tests/fixtures/catalogo.html
+```
+
+En una terminal interactiva, la CLI muestra las etapas de compilación, un resumen organizado, una vista previa de hasta diez filas finales y el archivo generado. La tabla de pantalla no modifica el JSON, CSV ni FIR. Al redirigir la salida se conserva automáticamente el texto plano histórico.
 
 ## Proyecto y estado
 
@@ -12,8 +31,8 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar informa
 | Profesor | Marco Antonio Sobrevilla Cabezudo |
 | Ciclo | 2026-2 |
 | Startup / producto | WebFetch / Fetchuccini |
-| Desarrollo actual | Hito 3, Fase 4 de cinco |
-| Rama | `hito3`, desde la Fase 3 integrada en `be92a8a` |
+| Desarrollo actual | Cuatro fases funcionales completadas y mejoras de presentación de la CLI |
+| Rama | `hito3`, mejoras de CLI desde `1233f90` |
 | Repositorio | [Fetchuccini-DSL](https://github.com/seskho/Fetchuccini-DSL) |
 
 | Integrante | Contribución registrada en el Hito 1 |
@@ -50,7 +69,37 @@ $pyFetch = ".\.venv\Scripts\python.exe"
 
 Si ya existe un entorno virtual funcional, se reutiliza. Los comandos siguientes utilizan `$pyFetch`; debe asignarse en cada nueva terminal. Esto evita el acceso directo de Microsoft Store que algunos equipos Windows tienen bajo el nombre `python`.
 
-Se mantienen ANTLR4 Runtime 4.13.2, Requests 2.32.5, Beautiful Soup 4.14.3, Soup Sieve 2.8.3, urllib3 2.8.0 y pytest 9.0.2. FIR usa JSON, dataclasses, argparse y manejo de archivos de la biblioteca estándar; no necesita dependencias adicionales.
+Se mantienen ANTLR4 Runtime 4.13.2, Requests 2.32.5, Beautiful Soup 4.14.3, Soup Sieve 2.8.3, urllib3 2.8.0 y pytest 9.0.2. Rich 15.0.0 se utiliza exclusivamente para presentar la terminal. Los modelos FIR, el compilador y los motores de datos no dependen de Rich para su lógica.
+
+## Presentación de terminal
+
+La CLI moderna detecta si stdout es interactivo. En ese caso utiliza tablas y paneles discretos para mostrar compilación, estadísticas, navegación, JOIN, grupos y resultados. El resumen normal incluye las operaciones que aparecen en el plan. `--verbose` añade información técnica.
+
+| Opción | Disponible en | Comportamiento |
+| --- | --- | --- |
+| `--preview N` | `execute`, `run` | Muestra de 0 a 100 filas finales. El valor predeterminado es 10 y 0 desactiva la vista previa. |
+| `--plain` | Los cuatro subcomandos | Fuerza los mensajes textuales históricos, sin presentación visual ni vista previa automática. |
+| `--tokens` | `validate`, `compile`, `execute` | Muestra todos los tokens reales, en orden, con tipo, lexema, línea y columna. |
+| `--verbose` | Los cuatro subcomandos | Añade detalles disponibles, como símbolos, FIR en memoria y navegación. `run` no presenta tokens porque no analiza fuente. |
+
+```powershell
+# Cambiar cuántas filas se ven, sin cambiar cuántas se exportan
+& $pyFetch -m src.cli execute examples/catalogo_local.wf --html tests/fixtures/catalogo.html --preview 20
+& $pyFetch -m src.cli execute examples/catalogo_local.wf --html tests/fixtures/catalogo.html --preview 0
+
+# Texto histórico para terminales, logs y automatizaciones
+& $pyFetch -m src.cli execute examples/catalogo_local.wf --html tests/fixtures/catalogo.html --plain
+
+# Tokens y detalles técnicos
+& $pyFetch -m src.cli validate examples/books_pagination.wf --tokens
+& $pyFetch -m src.cli validate examples/advanced_local.wf --verbose
+```
+
+`--plain` prevalece sobre `--preview`. Los pipes, archivos redirigidos y entornos sin terminal interactiva reciben texto plano, sin ANSI ni tablas de vista previa. `NO_COLOR` desactiva los colores. La presentación se adapta al ancho y a la codificación de la terminal.
+
+La vista previa usa los registros finales en memoria y el mismo esquema de columnas del exportador. Su índice de fila es exclusivamente visual. Los textos largos pueden truncarse en pantalla y los números pueden mostrarse con hasta cuatro decimales. Los datos completos, sus tipos y su precisión permanecen en el archivo exportado. Los valores ausentes se distinguen de cero y de una cadena vacía.
+
+Los valores externos se presentan como texto literal, sin interpretar etiquetas Rich ni secuencias de control de terminal. Los diagnósticos conservan sus códigos y ubicaciones disponibles. En modo visual, `--tokens` explícito conserva los lexemas y hace visibles sus controles. Los tokens incluidos por `--verbose` redactan las URL sensibles, igual que el FIR mostrado en pantalla y los detalles de navegación. [Cambios y verificación de la CLI](docs/MEJORAS_CLI_HITO3.md).
 
 ## Compilar y ejecutar son operaciones distintas
 
@@ -117,7 +166,7 @@ La ruta de lectura proporcionada a `run` y el archivo de `--html` se eligen expl
 
 `run --verbose` informa del plan cargado y su ejecución; no tiene `--tokens`, porque el código fuente no es una entrada de esa operación. Los cuatro subcomandos usan código 0 para éxito, 1 para un error de compilación/IR/IO/runtime y 2 para uso incorrecto de argumentos.
 
-El programa informa los registros encontrados, conservados tras WHERE, proyectados, deduplicados, omitidos por OFFSET, recortados por LIMIT y exportados. Muestra páginas, registros por página, motivo de finalización e intentos HTTP. `--verbose` añade URL solicitada, URL efectiva, bytes de cada documento y presupuesto.
+El programa informa los conteos reales del runtime. La presentación visual normal muestra las operaciones relevantes del plan. `--verbose` amplía las estadísticas, el plan y los detalles de navegación. En `--plain` y salida no interactiva se conservan las líneas históricas, incluidas sus estadísticas completas.
 
 ## Consultas paginadas de la Fase 4
 
@@ -256,6 +305,7 @@ El script ANTLR usa la herramienta oficial 4.13.2, valida su hash y regenera lex
 
 ## Documentación
 
+- [Mejoras de la CLI](docs/MEJORAS_CLI_HITO3.md): presentación, compatibilidad y comprobación de archivos idénticos.
 - [Plan Hito 3](docs/PLAN_HITO3.md): cinco fases y alcance actual.
 - [Arquitectura Hito 3](docs/ARQUITECTURA_HITO3.md): compilación separada, ejecución directa y dependencias.
 - [Especificación FIR](docs/ESPECIFICACION_IR.md): esquema, validaciones, errores y compatibilidad.

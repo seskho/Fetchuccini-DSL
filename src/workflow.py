@@ -1,8 +1,10 @@
 """Operaciones compartidas por la CLI y el driver histórico."""
 
+from contextlib import nullcontext
 from pathlib import Path
 
 from src.output_paths import check_path_conflict, resolve_output_path
+from src.presentation import sanitize_text
 from src.runtime.errors import FetchucciniRuntimeError, display_url
 from src.runtime.execution_engine import execute_plan
 from src.runtime.http_client import validate_allowed_origin
@@ -10,12 +12,18 @@ from src.runtime.navigation_budget import MAX_HTTP_REQUESTS, MAX_TOTAL_BYTES, MA
 from src.runtime.pages_manifest import load_pages_manifest
 
 
-def compile_query(file_path, *, tokens=False, verbose=False):
+def compile_query(file_path, *, tokens=False, verbose=False, presenter=None):
     # Cargar el compilador de ANTLR solo para operaciones sobre código fuente.
     from src.compiler import compile_file
     from src.generated.FetchucciniLexer import FetchucciniLexer
 
     result = compile_file(file_path)
+    if presenter is not None:
+        presenter.compilation(
+            result, file_path, token_names=FetchucciniLexer.symbolicNames if tokens or verbose else None,
+            verbose=verbose, literal_tokens=tokens,
+        )
+        return result
     if tokens or verbose:
         print("Tokens (línea:columna, tipo, texto):")
         for token in result.tokens:
@@ -23,13 +31,13 @@ def compile_query(file_path, *, tokens=False, verbose=False):
             print(f"  {token.line}:{token.column} {name:<15} {token.text!r}")
     if not result.success:
         for diagnostic in result.diagnostics:
-            print(diagnostic)
+            print(sanitize_text(diagnostic))
         return result
 
     print("[OK] Consulta válida: análisis léxico, sintáctico, semántico y plan intermedio.")
     if verbose:
-        print(f"Campos: {result.symbol_table.names()}")
-        print(f"Plan: {result.plan!r}")
+        print(sanitize_text(f"Campos: {result.symbol_table.names()}"))
+        print(sanitize_text(f"Plan: {result.plan!r}"))
     return result
 
 
@@ -131,13 +139,26 @@ def read_execution_inputs(plan, *, html_file=None, source_files=None, pages_mani
         raise FetchucciniRuntimeError(f"No se pudo preparar el HTML local: {error}", code) from error
 
 
-def execute_query(plan, *, inputs=None, output_dir=None, http_client=None, verbose=False):
+def execute_query(plan, *, inputs=None, output_dir=None, http_client=None, verbose=False,
+                  presenter=None, preview=10):
     """Ejecuta un plan y entradas ya validadas y presenta sus estadísticas."""
+    parameters = inputs or {}
+    local = any(key in parameters for key in ("html", "source_html", "page_provider"))
+    activity = (presenter.activity("Obteniendo documentos y ejecutando la consulta…")
+                if presenter is not None and not local else nullcontext())
     try:
-        execution = execute_plan(plan, output_dir=output_dir, http_client=http_client, **(inputs or {}))
+        with activity:
+            execution = execute_plan(plan, output_dir=output_dir, http_client=http_client, **parameters)
     except FetchucciniRuntimeError as error:
-        print(error)
+        if presenter is not None:
+            presenter.diagnostic(error)
+        else:
+            print(sanitize_text(error))
         return False, "runtime"
+
+    if presenter is not None:
+        presenter.execution(plan, execution, verbose=verbose, preview=preview)
+        return True, "none"
 
     print(f"[OK] Registros encontrados: {execution.found_count}; "
           f"conservados tras WHERE: {execution.filtered_count}; "
@@ -162,7 +183,7 @@ def execute_query(plan, *, inputs=None, output_dir=None, http_client=None, verbo
             if verbose:
                 line += (f", {page.byte_count} bytes, solicitada {display_url(page.requested_url)}, "
                          f"efectiva {display_url(page.final_url)}")
-            print(line + ".")
+            print(sanitize_text(line) + ".")
     print(f"Total de páginas: {execution.total_pages_processed}. "
           f"Peticiones HTTP: {execution.total_http_requests}. Bytes descargados: {execution.total_downloaded_bytes}.")
     if verbose:
@@ -173,6 +194,6 @@ def execute_query(plan, *, inputs=None, output_dir=None, http_client=None, verbo
           f"duplicados eliminados: {execution.duplicates_removed}; "
           f"omitidos por OFFSET: {execution.offset_skipped}; "
           f"descartados por LIMIT: {execution.limit_removed}.")
-    print(f"Archivo: {execution.output_path}")
+    print(sanitize_text(f"Archivo: {execution.output_path}"))
     return True, "none"
 

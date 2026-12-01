@@ -1,0 +1,26 @@
+
+FETCH "https://books.toscrape.com/"
+
+PAGINATE NEXT "li.next a" MAX 3
+
+EACH "article.product_pod"
+
+EXTRACT {
+    titulo: attr("title") FROM "h3 a" AS STRING,
+    precio: regex("[0-9.]+") FROM ".price_color" AS NUMBER,
+    disponibilidad: text FROM ".availability" AS STRING
+}
+
+DERIVE {
+    precio_final: ROUND(MUL(precio, 0.85), 2)
+}
+
+WHERE precio IS NOT NULL
+
+SELECT titulo, precio, precio_final, disponibilidad
+
+ORDER BY precio ASC
+
+LIMIT 10
+
+EXPORT AS CSV TO "personal/libros_economicos.csv";
