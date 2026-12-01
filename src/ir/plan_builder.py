@@ -5,11 +5,12 @@ from src.generated.FetchucciniParserVisitor import FetchucciniParserVisitor
 from src.ir.models import (
     AggregateCall, AggregateFieldPlan, AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
     FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression, NotExpression,
-    GroupKeyPlan, JoinPlan, NumberLiteral, OrderItem, OrExpression, ProjectionItem,
+    GroupKeyPlan, JoinPlan, NumberLiteral, OrderItem, OrExpression, PaginationPlan, ProjectionItem,
     QualifiedIdentifier, SourcePlan, StringLiteral,
 )
 from src.literals import decode_string
 from src.processing_validation import parse_row_bound
+from src.pagination_validation import parse_max_pages
 
 
 class PlanBuilder(FetchucciniParserVisitor):
@@ -75,6 +76,7 @@ class PlanBuilder(FetchucciniParserVisitor):
             group_by=tuple(self._visit_at(item, f"plan.group_by[{index}]") for index, item in enumerate(group.groupItem())) if group else (),
             aggregates=tuple(self._visit_at(item, f"plan.aggregates[{index}]") for index, item in enumerate(aggregate.aggregateDef())) if aggregate else (),
             having_expression=self._visit_at(having.condition(), "plan.having_expression") if having else None,
+            pagination=self._visit_at(ctx.paginateClause(), "plan.pagination") if ctx.paginateClause() else None,
         )
 
     def visitSourceBlock(self, ctx):
@@ -88,7 +90,17 @@ class PlanBuilder(FetchucciniParserVisitor):
             ctx.name.text, decode_string(fetch.url.text), decode_string(each.selector.text) if each else None,
             tuple(self._visit_at(field, f"{self._path}.fields[{index}]") for index, field in enumerate(ctx.extractClause().fieldList().fieldDef())),
             ctx.name.line, ctx.name.column,
+            pagination=self._visit_at(ctx.paginateClause(), self._path + ".pagination") if ctx.paginateClause() else None,
         )
+
+    def visitPaginateClause(self, ctx):
+        self.locations[self._path + ".next_selector"] = ctx.selector
+        self.locations[self._path + ".max_pages"] = ctx.maxPages
+        try:
+            maximum = parse_max_pages(ctx.maxPages.text)
+        except ValueError:
+            maximum = 1  # El Visitor registra S20 y no permite ejecutar este plan.
+        return PaginationPlan(decode_string(ctx.selector.text), maximum, ctx.start.line, ctx.start.column)
 
     def visitJoinClause(self, ctx):
         self.locations[self._path + ".source_name"] = ctx.sourceName

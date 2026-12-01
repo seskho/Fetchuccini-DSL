@@ -1,17 +1,18 @@
-# Arquitectura del Hito 3, Fase 3
+# Arquitectura del Hito 3, Fase 4
 
 ## Dos etapas independientes
 
-La Fase 1 hizo persistente `ExecutionPlan` mediante FIR v1. La Fase 2 añadió transformaciones y la Fase 3 introduce fuentes, uniones y agrupaciones. El compilador consume fuente `.wf` y la ejecución independiente reconstruye el plan desde FIR v1, v2 o v3.
+La Fase 1 hizo persistente `ExecutionPlan` mediante FIR v1. La Fase 2 añadió transformaciones y la Fase 3 incorporó fuentes, uniones y agrupaciones en el commit `be92a8a` de `hito3`. La Fase 4 añade paginación por fuente y FIR v4. El compilador consume fuente `.wf` y la ejecución independiente reconstruye el plan desde FIR v1–v4.
 
 ```mermaid
 flowchart LR
     subgraph COMPILE["Proceso de compilación"]
-        A["Fuente .wf"] --> B["Lexer y parser ANTLR"]
-        B --> C["Semántica y tabla de símbolos"]
+        A["Fuente .wf"] --> B["Lexer ANTLR"]
+        B --> B2["Parser ANTLR"]
+        B2 --> C["Semántica y tabla de símbolos"]
         C --> D["ExecutionPlan"]
         D --> E["Validación y serialización"]
-        E --> F["Archivo FIR v1, v2 o v3"]
+        E --> F["Archivo FIR v1–v4"]
     end
     subgraph RUN["Proceso de ejecución"]
         F --> G["Lectura JSON limitada"]
@@ -45,8 +46,9 @@ La ruta directa y `run` comparten la ejecución. La CLI y el driver histórico t
 | Módulo | Responsabilidad |
 | --- | --- |
 | `src/compiler.py` | `compile_source` y `compile_file`: lexer, parser, semántica y construcción del plan. |
-| `src/generated/` y `grammar/` | Reconocimiento del lenguaje de la Fase 3 con ANTLR 4.13.2. |
-| `src/semantic/semantic_checker.py` | Visitor, ámbitos, inferencia y 19 diagnósticos semánticos con posición. |
+| `src/generated/` y `grammar/` | Reconocimiento del lenguaje de la Fase 4 con ANTLR 4.13.2. |
+| `src/semantic/semantic_checker.py` | Visitor, ámbitos, inferencia y 20 diagnósticos semánticos con posición. |
+| `src/pagination_validation.py` | Validación estática de `NEXT` y `MAX` compartida entre compilación, FIR y runtime. |
 | `src/domain_validation.py` | Reglas estáticas de URL, alias, selectores, regex, extractores, tipos, números, operadores y compatibilidad, sin ANTLR. |
 | `src/builtins.py` | Firmas de las 14 funciones y conversiones comunes. |
 | `src/processing_validation.py` | Referencias, tipos, predicados, proyección, orden y ventanas. Lo utilizan fuente y FIR. |
@@ -54,13 +56,17 @@ La ruta directa y `run` comparten la ejecución. La CLI y el driver histórico t
 | `src/ir/models.py` | Dataclasses de plan, campos, valores, predicados y salida. |
 | `src/ir/plan_builder.py` | Traduce el árbol sintáctico y registra las posiciones para el análisis estático. |
 | `src/ir/serialization.py` | Documento FIR, escritura, lectura y reconstrucción explícita de nodos. |
-| `src/ir/validator.py` | Esquemas v1, v2 y v3, presupuestos de recursos y validación del plan reconstruido. |
+| `src/ir/validator.py` | Esquemas v1–v4, presupuestos de recursos y validación del plan reconstruido. |
 | `src/ir/errors.py` | `IRValidationError`, fase ir, código y ruta estructural. |
 | `src/workflow.py` | Compilación diferida, presentación de diagnósticos, ejecución compartida y colisiones entre destinos. |
 | `src/cli.py` | Subcomandos validate, compile, run y execute con argparse. |
 | `src/driver.py` | Interfaz histórica conservada, delegando operaciones compartidas. |
 | `src/output_paths.py` | Confinamiento de escritura bajo outputs y resolución de rutas existentes. |
-| `src/runtime/` | HTTP, selección HTML, extracción, transformación, filtrado, proyección, orden, ventana y exportación. |
+| `src/runtime/http_client.py`, `robots_policy.py` | HTTP con orígenes autorizados, DNS e IP pública, TLS, redirecciones y directivas robots por origen. |
+| `src/runtime/navigation_budget.py` | Límites acumulados y pausas entre intentos HTTP. |
+| `src/runtime/pages_manifest.py` | Prevalidación de mapas URL–HTML y acceso local confinado. |
+| `src/runtime/pagination.py` | Recorre páginas con URL efectiva, `NEXT`, `MAX` y detección de ciclos. |
+| `src/runtime/source_engine.py`, `execution_engine.py` | Acumulación por fuente, estadísticas, procesamiento relacional y exportación. |
 
 ## Dependencias y carga diferida
 
@@ -103,42 +109,50 @@ En `run`, solo tras esas comprobaciones el plan puede provocar lectura de HTML, 
 
 La salida FIR se serializa antes de sustituir un archivo existente y se escribe atómicamente bajo outputs, con las reglas de nombres del proyecto. Un error de compilación o serialización no sustituye el FIR válido anterior.
 
-`compile` solo escribe FIR; `run` escribe la salida de EXPORT; `execute --emit-ir` puede escribir ambos. Se impide que FIR y EXPORT sean el mismo archivo o rutas estructuralmente incompatibles. Para archivos existentes también se comprueba identidad, evitando eludir la regla mediante un enlace duro. Al ejecutar FIR se protege específicamente su archivo de entrada.
+`compile` escribe FIR y `run` escribe datos de EXPORT. `execute --emit-ir` puede escribir ambos. Los destinos se comparan por rutas resueltas, dependencia de rutas e identidad de archivos existentes, incluidos enlaces duros. Se protege la fuente `.wf` o FIR de entrada y cada archivo local que pueda leerse.
 
-La CLI permite elegir explícitamente la ruta del HTML local mediante `--html` o un mapa completo de `--source-html`. Antes de escribir o iniciar HTTP, comprueba las asociaciones y protege los archivos de entrada, incluso cuando un enlace duro apunta al mismo archivo. Las rutas de escritura se resuelven bajo la raíz autorizada. El plan solo contiene URL y selectores de extracción.
+La CLI admite `--html`, un mapa completo de `--source-html` o `--pages-manifest`. Comprueba todas las asociaciones del manifiesto antes de emitir un FIR. Si la navegación falla después, el FIR emitido sigue siendo un artefacto válido de compilación y se conserva la exportación de datos anterior. Las autorizaciones y las rutas HTML se proporcionan al runtime por separado.
 
 ## Errores y observabilidad
 
 Las fases de error son `io`, `lexical`, `syntax`, `semantic`, `ir` y `runtime`. Los errores de FIR son IR01-IR05 y señalan rutas como `plan.fields[0].selector` cuando se dispone de ellas. Las posiciones fuente almacenadas por el compilador se conservan; cero representa los valores predeterminados del modelo, no una línea de código inventada.
 
-Los subcomandos terminan con 0 para éxito, 1 para un fallo de operación y 2 para argumentos incorrectos. Los errores esperados no producen traceback innecesario. `--verbose` en ejecución muestra el plan cargado; no solicita tokens inexistentes. El compilador controla los límites efectivos de recursión de parser/visitas con P02 de fase syntax; esto es distinto del presupuesto explícito de nodos FIR, que usa IR05.
+Los subcomandos terminan con 0 para éxito, 1 para un fallo de operación y 2 para argumentos incorrectos. `--verbose` muestra los detalles de navegación y el presupuesto. R09 identifica una configuración o enlace paginado inválido, R10 un presupuesto agotado y R11 un manifiesto inválido o una página local ausente. R01 identifica fallos de transporte y restricciones HTTP. Los errores de navegación incluyen fuente, página y URL cuando están disponibles. Se omiten credenciales, parámetros y fragmentos de la URL de diagnóstico.
 
 ## Orden del runtime
 
 ```mermaid
 flowchart TD
-    A["Fuentes independientes por HTML local o HTTP autorizado"] --> B["EACH y EXTRACT por fuente"]
-    B --> C["Conversión, FROM y JOIN en orden"]
-    C --> D["DERIVE de izquierda a derecha"]
+    A["Runtime con ExecutionPlan validado"] --> M{"Modalidad de entrada"}
+    M -->|Web| W["HTTP autorizado, robots y pausas"]
+    M -->|HTML individual| H["Documento tradicional"]
+    M -->|HTML por SOURCE| S["Documento por fuente nombrada"]
+    M -->|Manifiesto| L["Mapa local URL a HTML"]
+    W --> N["PAGINATE por fuente cuando corresponda"]
+    L --> N
+    H --> B["EACH, EXTRACT y conversión por documento"]
+    S --> B
+    N --> B
+    B --> F["Extracción acumulada por fuente"]
+    F --> C["FROM y JOIN en orden"]
+    C --> D["DERIVE"]
     D --> E["WHERE con cortocircuito"]
-    E --> L["GROUP BY y AGGREGATE"]
-    L --> M["HAVING sobre el esquema agrupado"]
-    M --> F["SELECT y alias finales"]
-    F --> G["DISTINCT conserva la primera aparición"]
-    G --> H["ORDER BY estable con nulos al final"]
-    H --> I["OFFSET"]
-    I --> J["LIMIT"]
-    J --> K["EXPORT atómico con esquema final"]
+    E --> G["GROUP BY y AGGREGATE"]
+    G --> V["HAVING"]
+    V --> P["SELECT y DISTINCT"]
+    P --> O["ORDER BY estable con nulos al final"]
+    O --> U["OFFSET y LIMIT"]
+    U --> J["EXPORT atómico de JSON o CSV"]
 ```
 
-`execution_engine.py` coordina las etapas. `source_engine.py` obtiene documentos y reutiliza la extracción. `join_engine.py` indexa el lado derecho con claves tipadas. `aggregation_engine.py` forma grupos y calcula agregaciones sobre sus filas. WHERE y HAVING usan el mismo `filter_engine.py` con ámbitos distintos. `projection_engine.py` fija las columnas y elimina duplicados. El exportador puede escribir los encabezados aun con cero filas.
+`source_engine.py` pide un documento, extrae sus filas y después continúa la navegación. Todas las fuentes comparten presupuesto. `execution_engine.py` ejecuta las operaciones globales cuando termina la acumulación. `join_engine.py` indexa el lado derecho con claves tipadas. `aggregation_engine.py` forma grupos y calcula agregaciones sobre sus filas. WHERE y HAVING usan `filter_engine.py` con ámbitos distintos. El exportador puede escribir encabezados aun con cero filas.
 
-El resultado conserva los conteos históricos y publica estadísticas por fuente, por unión y por agrupación. `found_count` representa las filas tras JOIN y antes de WHERE. Las descartadas por WHERE se calculan sobre esas filas. HAVING tiene sus propios conteos de grupos.
+`ExecutionResult` publica conteos por fuente, página, unión y agrupación. `found_count` representa las filas tras JOIN y antes de WHERE. Las descartadas por WHERE se calculan sobre esas filas. HAVING tiene sus propios conteos de grupos. Los intentos HTTP incluyen redirecciones y robots. Los manifiestos contabilizan cero intentos y cero bytes descargados, con el tamaño de cada HTML disponible en las estadísticas de página.
 
 ## Extensibilidad y límites
 
-FIR v3 representa fuentes, uniones y agrupaciones. FIR v1 y v2 mantienen su estructura y vocabulario. La separación entre obtención y extracción permitirá incorporar navegación por fuente después de esta fase.
+FIR v4 representa la navegación mediante `PaginationPlan` en la consulta tradicional o por `SourcePlan`. FIR v1–v3 conservan su estructura y vocabulario. La compilación elige la versión mínima necesaria para la consulta.
 
 FIR es una representación de un DSL ejecutada por Python. La opción académica de generación intermedia requiere consulta con el docente. El cliente HTTP conserva los destinos autorizados.
 
-Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS del sistema y concurrencia hostil sobre archivos. Los límites de 16 fuentes y 100 000 filas intermedias en JOIN acotan expansiones de datos. Las pruebas ejecutan las tres versiones en procesos sin importar el compilador y comparan archivos y conteos. [Validación de la Fase 3](VALIDACION_HITO3_FASE3.md).
+Se conservan las limitaciones de regex sin timeout individual, plazo HTTP cooperativo, resolución DNS del sistema y concurrencia hostil sobre archivos. Las pruebas ejecutan las cuatro versiones en procesos con imports del compilador y acceso a red bloqueados. [Validación de la Fase 4](VALIDACION_HITO3_FASE4.md) · [Seguridad HTTP](SEGURIDAD_HTTP_HITO3_FASE4.md).

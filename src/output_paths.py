@@ -10,6 +10,20 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
 }
 
 
+def check_path_conflict(destination, protected):
+    """Comprobar identidades y dependencias de rutas antes de escribir."""
+    target = Path(destination).resolve()
+    original = Path(protected).resolve()
+    if target.is_relative_to(original) or original.is_relative_to(target):
+        raise ValueError(f"El destino coincide con una ruta protegida o depende de ella: {protected}")
+    try:
+        same_file = target.samefile(original)
+    except (FileNotFoundError, NotADirectoryError):
+        same_file = False
+    if same_file:
+        raise ValueError(f"El destino y la entrada apuntan al mismo archivo existente: {protected}")
+
+
 def validate_export_path(path: str, export_format: str) -> None:
     """Rechaza rutas no portables o capaces de salir de outputs (S07)."""
     if export_format not in {"JSON", "CSV"}:

@@ -24,6 +24,11 @@ class FetchucciniParserVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by FetchucciniParser#paginateClause.
+    def visitPaginateClause(self, ctx:FetchucciniParser.PaginateClauseContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by FetchucciniParser#fromClause.
     def visitFromClause(self, ctx:FetchucciniParser.FromClauseContext):
         return self.visitChildren(ctx)

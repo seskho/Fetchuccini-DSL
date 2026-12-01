@@ -13,7 +13,6 @@ from src.cli import main
 from src.compiler import compile_file, compile_source
 from src.ir.serialization import export_plan, load_plan, plan_version
 from src.runtime.execution_engine import execute_plan
-from src.runtime.http_client import RequestsHttpClient
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -117,12 +116,12 @@ def test_join_examples(example, path, sources, expected, tmp_path):
 
 
 @pytest.mark.integration
-def test_live_books_statistics_matches_page(tmp_path):
+def test_live_books_statistics_matches_page(tmp_path, run_live_query):
     compiled = compile_file(EXAMPLES / "books_statistics.wf")
     assert compiled.success, compiled.diagnostics
     plan = load_plan(export_plan(compiled.plan, "estadisticas.fir.json", tmp_path))
-    html = RequestsHttpClient().fetch(plan.source_url)
-    products = BeautifulSoup(html, "html.parser").select("article.product_pod")
+    result, pages = run_live_query(plan, tmp_path)
+    products = BeautifulSoup(pages[0].html, "html.parser").select("article.product_pod")
     prices = []
     for product in products:
         element = product.select_one("p.price_color")
@@ -130,7 +129,6 @@ def test_live_books_statistics_matches_page(tmp_path):
         if match:
             prices.append(float(match[0]))
     assert prices
-    result = execute_plan(plan, tmp_path, html=html)
     assert result.found_count == len(products) and result.filtered_count == len(prices)
     assert result.grouped_count == result.having_count == result.exported_count == 1
     saved, = json.loads(result.output_path.read_text(encoding="utf-8"))

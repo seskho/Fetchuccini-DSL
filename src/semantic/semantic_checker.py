@@ -12,6 +12,7 @@ from src.generated.FetchucciniParserVisitor import FetchucciniParserVisitor
 from src.ir.plan_builder import PlanBuilder
 from src.literals import decode_string
 from src.output_paths import validate_export_path
+from src.pagination_validation import parse_max_pages, validate_next_selector
 from src.processing_validation import analyze_processing, parse_row_bound
 
 
@@ -115,6 +116,8 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
             for source in query.sourceBlock():
                 self.symbol_table = SymbolTable()
                 self.visit(source.fetchClause())
+                if source.paginateClause() is not None:
+                    self.visit(source.paginateClause())
                 if source.eachClause() is not None:
                     self.visit(source.eachClause())
                 self.visit(source.extractClause())
@@ -129,6 +132,8 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
             self.symbol_table = processing_table
         else:
             self.visit(query.fetchClause())
+            if query.paginateClause() is not None:
+                self.visit(query.paginateClause())
             if query.eachClause() is not None:
                 self.visit(query.eachClause())
             self.visit(query.extractClause())
@@ -137,7 +142,7 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
             self.visit(query.limitClause())
         builder = PlanBuilder()
         raw_plan = builder.visit(tree)
-        analysis = analyze_processing(raw_plan, version=3)
+        analysis = analyze_processing(raw_plan, version=4)
         for issue in analysis.issues:
             token = self._location(builder.locations, issue.path)
             line = token.line if token is not None else issue.line
@@ -245,6 +250,18 @@ class FetchucciniSemanticChecker(FetchucciniParserVisitor):
                     parse_row_bound(token.text)
                 except DomainValidationError as error:
                     self._error("S09", str(error), token)
+
+    def visitPaginateClause(self, ctx):
+        source = ctx.parentCtx.name.text if isinstance(ctx.parentCtx, FetchucciniParser.SourceBlockContext) else None
+        prefix = f"Fuente '{source}': " if source else ""
+        try:
+            validate_next_selector(decode_string(ctx.selector.text))
+        except DomainValidationError as error:
+            self._error("S20", prefix + str(error), ctx.selector)
+        try:
+            parse_max_pages(ctx.maxPages.text)
+        except DomainValidationError as error:
+            self._error("S20", prefix + str(error), ctx.maxPages)
 
     def visitExportClause(self, ctx):
         try:

@@ -1,0 +1,5 @@
+FETCH "https://example.com/catalogo"
+PAGINATE NEXT "li.next a" MAX 0
+EACH "article"
+EXTRACT { titulo: text FROM "h1" AS STRING }
+EXPORT AS JSON TO "paginacion/datos.json";

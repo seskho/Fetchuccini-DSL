@@ -9,14 +9,15 @@ if __package__ in {None, ""}:
 
 from src.ir.errors import IRValidationError
 from src.ir.serialization import export_plan, plan_version
-from src.output_paths import resolve_output_path
+from src.output_paths import check_path_conflict, resolve_output_path
 from src.runtime.errors import FetchucciniRuntimeError
 from src.workflow import check_distinct_destinations, compile_query, execute_query, read_execution_inputs
 
 
 def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False,
                  tokens: bool = False, html_file=None, output_dir=None,
-                 http_client=None, emit_ir=None) -> tuple[bool, str]:
+                 http_client=None, emit_ir=None, source_files=None, pages_manifest=None,
+                 allowed_origins=()) -> tuple[bool, str]:
     """Conserva (éxito, fase); los argumentos nuevos son opcionales y nombrados."""
     result = compile_query(file_path, tokens=tokens, verbose=verbose)
     if not result.success:
@@ -24,10 +25,14 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
 
     try:
         destination = None
-        if execute and emit_ir is not None:
+        if emit_ir is not None:
             destination = resolve_output_path(emit_ir, output_dir)
-            check_distinct_destinations(result.plan, destination, output_dir)
-        inputs = read_execution_inputs(result.plan, html_file=html_file, output_dir=output_dir,
+            check_path_conflict(destination, file_path)
+            if execute:
+                check_distinct_destinations(result.plan, destination, output_dir)
+        inputs = read_execution_inputs(result.plan, html_file=html_file, source_files=source_files,
+                                       pages_manifest=pages_manifest, allowed_origins=allowed_origins,
+                                       output_dir=output_dir, input_path=file_path,
                                        fir_destination=destination) if execute else {}
     except FetchucciniRuntimeError as error:
         print(error)
@@ -50,7 +55,7 @@ def run_compiler(file_path: str, verbose: bool = False, *, execute: bool = False
         print("Modo validación: no se ejecutó la consulta.")
         return True, "none"
 
-    return execute_query(result.plan, inputs=inputs, output_dir=output_dir, http_client=http_client)
+    return execute_query(result.plan, inputs=inputs, output_dir=output_dir, http_client=http_client, verbose=verbose)
 
 
 def main(argv=None) -> int:

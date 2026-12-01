@@ -1,4 +1,4 @@
-# Fetchuccini · Hito 3, Fase 3
+# Fetchuccini · Hito 3, Fase 4
 
 Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar información de HTML estático, filtrar registros y exportarlos como JSON o CSV. **FIR** es su representación intermedia versionada. Un proceso independiente puede cargarla y ejecutarla sin el archivo fuente ni ANTLR.
 
@@ -12,8 +12,8 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar informa
 | Profesor | Marco Antonio Sobrevilla Cabezudo |
 | Ciclo | 2026-2 |
 | Startup / producto | WebFetch / Fetchuccini |
-| Desarrollo actual | Hito 3, Fase 3 de cinco |
-| Rama | `hito3`, desde la Fase 2 integrada en `657bf17` |
+| Desarrollo actual | Hito 3, Fase 4 de cinco |
+| Rama | `hito3`, desde la Fase 3 integrada en `be92a8a` |
 | Repositorio | [Fetchuccini-DSL](https://github.com/seskho/Fetchuccini-DSL) |
 
 | Integrante | Contribución registrada en el Hito 1 |
@@ -29,9 +29,10 @@ Fetchuccini es el DSL declarativo de WebFetch para extraer y transformar informa
 | Fase 1 | FIR v1 ejecutable, validación de IR y CLI con cuatro subcomandos. |
 | Fase 2 | `DERIVE`, 14 funciones, predicados avanzados, `SELECT`, `DISTINCT`, ordenamiento y ventanas con `LIMIT` y `OFFSET`. FIR v2 representa estas operaciones. |
 | Fase 3 | Fuentes nombradas, INNER y LEFT JOIN, referencias cualificadas, GROUP BY, cinco agregaciones, HAVING y FIR v3. |
-| Fases posteriores | Paginación, configuración de fuentes autorizadas y cierre académico. |
+| Fase 4 | Paginación por fuente, manifiestos HTML sin red, orígenes explícitos, robots.txt, presupuestos compartidos y FIR v4. |
+| Fase 5 | Auditoría, validación y cierre académico. |
 
-La alternativa técnica de generación intermedia requiere consulta con el docente. [Plan del Hito 3](docs/PLAN_HITO3.md) · [Validación de la Fase 3](docs/VALIDACION_HITO3_FASE3.md).
+La alternativa técnica de generación intermedia requiere consulta con el docente. [Plan del Hito 3](docs/PLAN_HITO3.md) · [Validación de la Fase 4](docs/VALIDACION_HITO3_FASE4.md).
 
 ## Instalación
 
@@ -64,7 +65,7 @@ flowchart LR
 
 **Compilar** verifica el programa y genera `outputs/compiled/<nombre>.fir.json`. No realiza HTTP ni genera los datos de EXPORT. **Ejecutar un FIR** lee ese archivo, reconstruye sus dataclasses tras validar estructura y semántica y ejecuta el runtime. El FIR contiene URL, campos, filtros y destino; no necesita reanalizar el `.wf` original.
 
-FIR v1 mantiene el formato histórico. Las consultas con operaciones de la Fase 2 generan v2 y las consultas con fuentes nombradas o agrupación generan v3. Al cargar y serializar un artefacto se conserva su versión. [Especificación FIR](docs/ESPECIFICACION_IR.md).
+La compilación elige la versión mínima necesaria. FIR v1 mantiene el formato histórico, v2 representa las operaciones avanzadas de la Fase 2 y v3 admite fuentes nombradas, uniones y agrupaciones. Una consulta que usa `PAGINATE` genera FIR v4. Al cargar y serializar un artefacto se conserva su versión. [Especificación FIR](docs/ESPECIFICACION_IR.md).
 
 ## CLI canónica
 
@@ -116,7 +117,25 @@ La ruta de lectura proporcionada a `run` y el archivo de `--html` se eligen expl
 
 `run --verbose` informa del plan cargado y su ejecución; no tiene `--tokens`, porque el código fuente no es una entrada de esa operación. Los cuatro subcomandos usan código 0 para éxito, 1 para un error de compilación/IR/IO/runtime y 2 para uso incorrecto de argumentos.
 
-El programa informa los registros encontrados, conservados tras WHERE, proyectados, deduplicados, omitidos por OFFSET, recortados por LIMIT y exportados. Los archivos locales de ejemplo usan datos controlados.
+El programa informa los registros encontrados, conservados tras WHERE, proyectados, deduplicados, omitidos por OFFSET, recortados por LIMIT y exportados. Muestra páginas, registros por página, motivo de finalización e intentos HTTP. `--verbose` añade URL solicitada, URL efectiva, bytes de cada documento y presupuesto.
+
+## Consultas paginadas de la Fase 4
+
+`PAGINATE NEXT "selector CSS" MAX entero` se escribe inmediatamente después de `FETCH`. Cada bloque `SOURCE` puede fijar su propio selector y máximo. Se procesa la página inicial y luego las siguientes hasta alcanzar `MAX` (1–20), no encontrar el selector o detectar un ciclo. El runtime resuelve enlaces relativos con la URL efectiva y mantiene cada recorrido en su origen efectivo. `JOIN`, `WHERE`, agregaciones, orden y ventanas se aplican al conjunto acumulado.
+
+```powershell
+$catalogo = 'tests/fixtures/pagination/manifest.json'
+$relacional = 'tests/fixtures/pagination_relational/manifest.json'
+& $pyFetch -m src.cli execute examples/pagination_local.wf --pages-manifest $catalogo
+& $pyFetch -m src.cli execute examples/pagination_statistics_local.wf --pages-manifest $catalogo
+& $pyFetch -m src.cli execute examples/pagination_relational.wf --pages-manifest $relacional
+& $pyFetch -m src.cli compile examples/pagination_relational.wf
+& $pyFetch -m src.cli run outputs/compiled/pagination_relational.fir.json --pages-manifest $relacional --verbose
+& $pyFetch -m src.cli execute examples/books_pagination.wf
+& $pyFetch -m src.cli execute examples/quotes_pagination.wf --allow-origin https://quotes.toscrape.com
+```
+
+`--pages-manifest` usa un JSON v1 con `pages`, un mapa de URL a HTML UTF-8 en rutas relativas a su directorio. La modalidad local tiene cero DNS, peticiones HTTP y consultas a robots.txt. `--html` y `--source-html` siguen disponibles para planes sin paginación. `--allow-origin` se puede repetir con `run` y `execute` web. Las opciones locales y la autorización de orígenes son incompatibles. [Paginación y manifiestos](docs/PAGINACION_HITO3_FASE4.md) · [Seguridad HTTP](docs/SEGURIDAD_HTTP_HITO3_FASE4.md).
 
 ## Consultas relacionales de la Fase 3
 
@@ -149,7 +168,7 @@ $htmlAvanzado = "tests/fixtures/catalogo_avanzado.html"
 & $pyFetch -m src.cli execute examples/empty_local.wf --html $htmlAvanzado
 ```
 
-El orden de cláusulas es `FETCH EACH? EXTRACT DERIVE? WHERE? SELECT? ORDER BY? LIMIT? EXPORT`. OFFSET aparece dentro de LIMIT. DERIVE evalúa sus declaraciones de izquierda a derecha y WHERE puede usar los campos calculados. SELECT fija las columnas y permite renombrarlas con AS. ORDER BY utiliza los nombres de salida, con `ASC` por defecto. DISTINCT conserva la primera fila de cada combinación proyectada. Los nulos quedan al final con ASC y DESC.
+El orden de cláusulas de estos ejemplos de la Fase 2 es `FETCH EACH? EXTRACT DERIVE? WHERE? SELECT? ORDER BY? LIMIT? EXPORT`. OFFSET aparece dentro de LIMIT. DERIVE evalúa sus declaraciones de izquierda a derecha y WHERE puede usar los campos calculados. SELECT fija las columnas y permite renombrarlas con AS. ORDER BY utiliza los nombres de salida, con `ASC` por defecto. DISTINCT conserva la primera fila de cada combinación proyectada. Los nulos quedan al final con ASC y DESC.
 
 El ejemplo integral combina los cálculos, un filtro sobre la oferta, la proyección y la deduplicación antes de ordenar por costo y luego por nombre. OFFSET omite la primera fila ordenada y LIMIT conserva tres. La variante vacía exporta únicamente los encabezados. [Gramática](docs/GRAMATICA_HITO3_FASE2.md) · [Funciones](docs/FUNCIONES_HITO3_FASE2.md) · [Semántica](docs/SEMANTICA_HITO3_FASE2.md).
 
@@ -167,7 +186,7 @@ WHERE precio < 25.00
 EXPORT AS CSV TO "libros.csv";
 ```
 
-FETCH, EXTRACT y EXPORT son obligatorios; EACH y WHERE son opcionales. Solo se admite una fuente. Sin EACH, el documento completo es un contexto; con EACH, cada coincidencia CSS es un registro y los selectores de los campos se evalúan dentro de él.
+En la modalidad tradicional FETCH, EXTRACT y EXPORT son obligatorios. PAGINATE, EACH y WHERE son opcionales. Sin EACH, el documento completo es un contexto. Con EACH, cada coincidencia CSS es un registro y los selectores de los campos se evalúan dentro de él.
 
 `text` normaliza espacios del primer elemento coincidente. `attr("nombre")` obtiene su atributo. `regex("patrón")` devuelve la primera coincidencia completa sobre su texto original, conservando espacios y saltos. Selector sin coincidencias, atributo ausente o regex sin coincidencias producen `None`; EACH sin coincidencias produce cero registros.
 
@@ -181,7 +200,7 @@ Las nuevas palabras reservadas pueden exigir renombrar alias en mayúsculas al r
 
 ## Diagnósticos y validación de FIR
 
-Los diagnósticos de fuente S01–S10 y S18–S19 se conservan. S11–S17 cubren fuentes, referencias ambiguas, claves de JOIN, agrupaciones, argumentos de agregación y el ámbito posterior a agrupar. Los diagnósticos incluyen fase, código y posición. [Semántica S01–S19](docs/SEMANTICA_HITO3_FASE3.md).
+Los diagnósticos S01–S19 cubren las reglas de las fases anteriores. S20 identifica un selector NEXT CSS vacío o inválido o un MAX fuera del rango entero de 1 a 20. Los diagnósticos incluyen fase, código y posición. [Semántica S01–S20](docs/SEMANTICA_HITO3_FASE4.md).
 
 | Código FIR | Significado |
 | --- | --- |
@@ -212,9 +231,9 @@ Una operación que conserva FIR y datos comprueba que sus destinos sean distinto
 
 ## Red, archivos y limitaciones
 
-Se mantiene el cliente de Requests/urllib3 con los orígenes predeterminados `http://books.toscrape.com:80` y `https://books.toscrape.com:443`. Una URL puede ser válida en el lenguaje y estar prohibida en la red. Esta fase no añade ampliación de orígenes desde la CLI.
+El cliente de Requests/urllib3 admite por defecto `http://books.toscrape.com:80` y `https://books.toscrape.com:443`. `--allow-origin` agrega un origen HTTP/HTTPS exacto a esa ejecución. Un origen autorizado sigue sujeto a la validación de DNS y a las reglas de robots.txt.
 
-Se conservan conexión a IP pública aprobada, comprobación del peer, redirecciones validadas, TLS, proxies del entorno desactivados y límites de descarga. El plazo HTTP de 30 s es cooperativo; no interrumpe DNS de sistema, y cada conexión/lectura mantiene sus timeouts. Las regex no tienen timeout individual y el sistema de archivos no se considera protegido frente a modificaciones hostiles simultáneas de otro proceso.
+El runtime comprueba IP pública, peer, TLS y destinos de redirección. Consulta robots.txt por origen, sin proxies del entorno, y aplica al menos un segundo entre intentos al mismo origen. El plazo individual de 30 s y el global de 120 s son cooperativos. Un bloqueo en DNS del sistema puede prolongar el tiempo observado. Las regex carecen de plazo individual. Las comprobaciones de archivos tienen límites frente a cambios simultáneos de otro proceso.
 
 FIR y resultados se escriben bajo outputs con validación de extensión y bloqueo de rutas absolutas, traversal, nombres reservados, enlaces y junctions que escapen del directorio. Las escrituras son atómicas para evitar reemplazar un archivo válido con una exportación parcial. Los límites de FIR reducen consumos indebidos, sin ofrecer una garantía universal frente a cualquier entrada hostil.
 
@@ -231,7 +250,7 @@ FIR y resultados se escriben bajo outputs con validación de extensión y bloque
 & $pyFetch -m pytest -q -s -m integration --run-live
 ```
 
-La suite normal bloquea DNS y sockets reales; conserva la regresión histórica y añade round-trip de IR, entradas manipuladas, CLI, equivalencia de archivos y ejecución en un proceso sin fuente/ANTLR. La integración web está excluida salvo solicitud explícita.
+La suite normal bloquea DNS y sockets reales. Incluye round-trip FIR v1–v4, entradas manipuladas, navegación local y simulada, equivalencia de archivos y ejecución en otro proceso sin fuente ni ANTLR. Las seis integraciones web se habilitan explícitamente y dependen de la política y disponibilidad de los sitios.
 
 El script ANTLR usa la herramienta oficial 4.13.2, valida su hash y regenera lexer, parser y Visitor. `--check` compara los tres módulos con las gramáticas. Puede recibir `--jar RUTA` para usar el JAR local; nunca se editan los generados manualmente.
 
@@ -240,10 +259,12 @@ El script ANTLR usa la herramienta oficial 4.13.2, valida su hash y regenera lex
 - [Plan Hito 3](docs/PLAN_HITO3.md): cinco fases y alcance actual.
 - [Arquitectura Hito 3](docs/ARQUITECTURA_HITO3.md): compilación separada, ejecución directa y dependencias.
 - [Especificación FIR](docs/ESPECIFICACION_IR.md): esquema, validaciones, errores y compatibilidad.
+- [Gramática Fase 4](docs/GRAMATICA_HITO3_FASE4.md), [semántica](docs/SEMANTICA_HITO3_FASE4.md), [paginación](docs/PAGINACION_HITO3_FASE4.md) y [seguridad HTTP](docs/SEGURIDAD_HTTP_HITO3_FASE4.md).
+- [Validación Fase 4](docs/VALIDACION_HITO3_FASE4.md) y [guía de capturas](docs/ENTREGA_HITO3_FASE4.md).
 - [Validación Fase 2](docs/VALIDACION_HITO3_FASE2.md) y [entrega Fase 2](docs/ENTREGA_HITO3_FASE2.md).
 - [Gramática Fase 3](docs/GRAMATICA_HITO3_FASE3.md), [validación Fase 3](docs/VALIDACION_HITO3_FASE3.md) y [entrega Fase 3](docs/ENTREGA_HITO3_FASE3.md).
 - [Validación Fase 1](docs/VALIDACION_HITO3_FASE1.md): entorno, resultados y evidencia real.
 - [Entrega Fase 1](docs/ENTREGA_HITO3_FASE1.md): inventario, decisiones, comandos y guía de capturas.
 - Documentos históricos: [arquitectura Hito 2](docs/ARQUITECTURA_HITO2.md), [gramática](docs/GRAMATICA_HITO2.md), [semántica](docs/SEMANTICA_HITO2.md), [plan de validación](docs/PLAN_VALIDACION_HITO2.md), [estado](docs/ESTADO_HITO2.md) y [entrega](docs/ENTREGA_HITO2.md).
 
-La Fase 4 tratará la paginación y la configuración explícita de orígenes. La Fase 5 se reserva para la validación y el cierre.
+La Fase 4 cubre las capacidades funcionales de Fetchuccini 1.0. La auditoría, instalación desde clon limpio y preparación de entrega corresponden a la Fase 5.

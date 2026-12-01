@@ -1,0 +1,21 @@
+FETCH "https://example.com/catalogo/page-1.html"
+PAGINATE NEXT ".next a" MAX 3
+EACH ".producto"
+
+EXTRACT {
+    categoria: text FROM ".categoria" AS STRING,
+    precio: text FROM ".precio" AS NUMBER
+}
+
+GROUP BY categoria
+
+AGGREGATE {
+    cantidad: COUNT(*),
+    suma: SUM(precio),
+    promedio: AVG(precio)
+}
+
+SELECT categoria, cantidad, suma, promedio
+ORDER BY categoria ASC
+
+EXPORT AS JSON TO "paginacion/estadisticas.json";

@@ -133,6 +133,14 @@ class OrderItem:
 
 
 @dataclass(frozen=True)
+class PaginationPlan:
+    next_selector: str
+    max_pages: int
+    line: int = 0
+    column: int = 0
+
+
+@dataclass(frozen=True)
 class SourcePlan:
     name: str
     source_url: str
@@ -140,6 +148,7 @@ class SourcePlan:
     fields: Tuple[FieldPlan, ...]
     line: int = 0
     column: int = 0
+    pagination: Optional[PaginationPlan] = None
 
 
 @dataclass(frozen=True)
@@ -200,3 +209,4 @@ class ExecutionPlan:
     group_by: Tuple[GroupKeyPlan, ...] = ()
     aggregates: Tuple[AggregateFieldPlan, ...] = ()
     having_expression: Optional[FilterExpression] = None
+    pagination: Optional[PaginationPlan] = None

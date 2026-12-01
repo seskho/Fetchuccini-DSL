@@ -47,3 +47,40 @@ def make_plan():
         assert result.success, [str(error) for error in result.diagnostics]
         return result.plan
     return build
+
+
+@pytest.fixture
+def run_live_query():
+    """Recupera los HTML observados durante la misma ejecución de integración."""
+    from src.runtime.errors import FetchucciniRuntimeError
+    from src.runtime.execution_engine import execute_plan
+    from src.runtime.http_client import RequestsHttpClient, WebPageProvider
+    from src.runtime.navigation_budget import NavigationBudget
+
+    class CapturingProvider(WebPageProvider):
+        def __init__(self, client, budget):
+            super().__init__(client, budget)
+            self.documents = {}
+
+        def fetch_page(self, url, **kwargs):
+            page = super().fetch_page(url, **kwargs)
+            self.documents[page.final_url] = page
+            return page
+
+    def run(plan, output_dir, *, allowed_origins=()):
+        client = RequestsHttpClient().with_allowed_origins(allowed_origins)
+        budget = NavigationBudget()
+        provider = CapturingProvider(client, budget)
+        try:
+            result = execute_plan(plan, output_dir, page_provider=provider)
+        except FetchucciniRuntimeError as error:
+            if error.code != "R01":
+                raise
+            pytest.skip(f"Acceso externo bloqueado tras {budget.total_http_requests} intentos: {error}")
+        pages = [provider.documents[stats.final_url] for stats in result.page_statistics["FETCH"]]
+        print(f"{plan.source_url} · {result.total_pages_processed} páginas, {result.total_http_requests} HTTP, "
+              f"{result.total_downloaded_bytes} bytes, {result.found_count} extraídos, {result.exported_count} exportados. "
+              f"{result.navigation_stop_reasons['FETCH']}. Efectivas {list(provider.documents)}")
+        return result, pages
+
+    return run

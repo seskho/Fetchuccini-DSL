@@ -1,4 +1,4 @@
-"""Esquemas FIR v1/v2/v3 y reglas de dominio independientes de ANTLR."""
+"""Esquemas FIR v1-v4 y reglas de dominio independientes de ANTLR."""
 
 import json
 import math
@@ -12,13 +12,14 @@ from src.ir.models import (
     AggregateCall, AggregateFieldPlan, AndExpression, Comparison, ContainsExpression, DerivedFieldPlan, ExecutionPlan,
     FieldPlan, FunctionCall, Identifier, InExpression, IsNullExpression,
     GroupKeyPlan, JoinPlan, NotExpression, NumberLiteral, OrderItem, OrExpression, ProjectionItem,
-    QualifiedIdentifier, SourcePlan, StringLiteral,
+    PaginationPlan, QualifiedIdentifier, SourcePlan, StringLiteral,
 )
 from src.output_paths import validate_export_path
+from src.pagination_validation import validate_max_pages, validate_next_selector
 
 
-IR_VERSION = 3
-SUPPORTED_IR_VERSIONS = frozenset({1, 2, 3})
+IR_VERSION = 4
+SUPPORTED_IR_VERSIONS = frozenset({1, 2, 3, 4})
 MAX_IR_BYTES = 5 * 1024 * 1024
 MAX_PLAN_DEPTH = 128
 MAX_PLAN_NODES = 100_000
@@ -37,7 +38,7 @@ _NODE_CLASSES = {
         Identifier, StringLiteral, NumberLiteral, FunctionCall, DerivedFieldPlan,
         ProjectionItem, OrderItem, NotExpression, InExpression, ContainsExpression,
         IsNullExpression, QualifiedIdentifier, SourcePlan, JoinPlan, GroupKeyPlan,
-        AggregateCall, AggregateFieldPlan,
+        AggregateCall, AggregateFieldPlan, PaginationPlan,
     )
 }
 _CLASS_NAMES = {value: key for key, value in _NODE_CLASSES.items()}
@@ -121,8 +122,16 @@ _SCHEMAS_V3 = {
         "line": "position", "column": "position",
     },
 }
-_SCHEMAS_BY_VERSION = {1: _SCHEMAS_V1, 2: _SCHEMAS_V2, 3: _SCHEMAS_V3}
-MAX_NODE_PROPERTIES = max(len(schema) + 1 for schema in _SCHEMAS_V3.values())
+_SCHEMAS_V4 = {
+    **_SCHEMAS_V3,
+    "ExecutionPlan": {**_SCHEMAS_V3["ExecutionPlan"], "pagination": "optional_pagination"},
+    "SourcePlan": {**_SCHEMAS_V3["SourcePlan"], "pagination": "optional_pagination"},
+    "PaginationPlan": {
+        "next_selector": "string", "max_pages": "integer", "line": "position", "column": "position",
+    },
+}
+_SCHEMAS_BY_VERSION = {1: _SCHEMAS_V1, 2: _SCHEMAS_V2, 3: _SCHEMAS_V3, 4: _SCHEMAS_V4}
+MAX_NODE_PROPERTIES = max(len(schema) + 1 for schema in _SCHEMAS_V4.values())
 
 
 def _fail(code, message, path):
@@ -131,7 +140,7 @@ def _fail(code, message, path):
 
 def _check_version(version):
     if type(version) is not int or version not in SUPPORTED_IR_VERSIONS:
-        _fail("IR02", "La versión FIR debe ser el entero 1, 2 o 3.", "ir_version")
+        _fail("IR02", "La versión FIR debe ser el entero 1, 2, 3 o 4.", "ir_version")
 
 
 def node_schema(name, version):
@@ -155,9 +164,9 @@ def _required_version(plan):
     for name in ("sources", "joins", "group_by", "aggregates"):
         value = getattr(plan, name)
         if type(value) is not tuple or value:
-            return 3
+            minimum = 3
     if plan.base_source is not None or plan.having_expression is not None:
-        return 3
+        minimum = 3
     pending = [(plan, 1)]
     count = 0
     while pending:
@@ -165,15 +174,19 @@ def _required_version(plan):
         count += 1
         if count > MAX_PLAN_NODES or depth > MAX_PLAN_DEPTH:
             _fail("IR05", "El plan supera el presupuesto de nodos o profundidad.", "plan")
-        if type(node) in _V3_CLASSES:
-            return 3
+        if type(node) is PaginationPlan:
+            minimum = 4
+        elif type(node) in _V3_CLASSES:
+            minimum = max(minimum, 3)
         if type(node) in _V2_CLASSES:
-            minimum = 2
+            minimum = max(minimum, 2)
         name = _CLASS_NAMES.get(type(node))
         if name is None:
             continue  # El esquema informará el tipo de nodo inválido.
-        for key in _SCHEMAS_V3[name]:
+        for key in _SCHEMAS_V4[name]:
             value = getattr(node, key)
+            if key == "pagination" and value is not None:
+                minimum = 4
             if type(value) in _CLASS_NAMES:
                 pending.append((value, depth + 1))
             elif type(value) is tuple:
@@ -220,8 +233,8 @@ def _validate_tree(root, *, encoded, version):
     """Recorrido iterativo: la raíz vale 1; se cuentan nodos, no listas envolventes."""
     schemas = _SCHEMAS_BY_VERSION[version]
     filters = _FILTERS_V1 if version == 1 else _FILTERS_V2
-    references = {"Identifier", "QualifiedIdentifier"} if version == 3 else {"Identifier"}
-    operands = _OPERANDS | ({"QualifiedIdentifier"} if version == 3 else set())
+    references = {"Identifier", "QualifiedIdentifier"} if version >= 3 else {"Identifier"}
+    operands = _OPERANDS | ({"QualifiedIdentifier"} if version >= 3 else set())
     pending = [(root, "plan", {"ExecutionPlan"}, 1)]
     count = 0
     while pending:
@@ -276,6 +289,9 @@ def _validate_tree(root, *, encoded, version):
                     _fail("IR03", "Se esperaba un booleano JSON.", child_path)
             elif kind == "number":
                 _check_number(value, child_path)
+            elif kind == "optional_pagination":
+                if value is not None:
+                    pending.append((value, child_path, {"PaginationPlan"}, depth + 1))
             elif kind in {"operand", "value_expression", "reference", "optional_reference", "aggregate_call"}:
                 if kind == "optional_reference" and value is None:
                     continue
@@ -351,6 +367,10 @@ def _apply(function, *arguments, path, **options):
 def _validate_extraction(source, path, version):
     """Cada SOURCE mantiene URL, selector y alias locales independientes."""
     _apply(validate_source_url, source.source_url, path=path + ".source_url")
+    if version >= 4 and source.pagination is not None:
+        pagination = source.pagination
+        _apply(validate_next_selector, pagination.next_selector, path=path + ".pagination.next_selector")
+        _apply(validate_max_pages, pagination.max_pages, path=path + ".pagination.max_pages")
     if source.each_selector is not None:
         _apply(validate_selector, source.each_selector, path=path + ".each_selector")
     if not source.fields:
@@ -368,7 +388,7 @@ def _validate_extraction(source, path, version):
         _apply(validate_extractor, field.extractor_type, field.extractor_argument, path=field_path + extractor_path)
 
 
-def _validate_v3_references(plan):
+def _validate_references(plan, version):
     """La cualificación pertenece a su nodo, nunca a un Identifier con puntos."""
     pending = [(plan, "plan")]
     while pending:
@@ -376,11 +396,11 @@ def _validate_v3_references(plan):
         if type(node) is Identifier:
             if "." in node.name:
                 _fail("IR04", "Identifier requiere un nombre simple. Use QualifiedIdentifier para fuente.campo.", path + ".name")
-            _apply(validate_identifier, node.name, version=3, path=path + ".name")
+            _apply(validate_identifier, node.name, version=version, path=path + ".name")
         elif type(node) is QualifiedIdentifier:
-            _apply(validate_identifier, node.source, version=3, path=path + ".source")
-            _apply(validate_identifier, node.name, version=3, path=path + ".name")
-        for key in _SCHEMAS_V3[_CLASS_NAMES[type(node)]]:
+            _apply(validate_identifier, node.source, version=version, path=path + ".source")
+            _apply(validate_identifier, node.name, version=version, path=path + ".name")
+        for key in _SCHEMAS_BY_VERSION[version][_CLASS_NAMES[type(node)]]:
             value = getattr(node, key)
             child_path = path + "." + key
             if type(value) in _CLASS_NAMES:
@@ -390,15 +410,17 @@ def _validate_v3_references(plan):
 
 
 def _validate_semantics(plan, version):
-    if version == 3 and plan.sources:
+    if version >= 3 and plan.sources:
+        if version >= 4 and plan.pagination is not None:
+            _fail("IR04", "Regla S20: SOURCE no admite paginación tradicional simultánea.", "plan.pagination")
         for index, source in enumerate(plan.sources):
             _validate_extraction(source, f"plan.sources[{index}]", version)
-    elif version != 3 or plan.source_url is not None:
+    elif version < 3 or plan.source_url is not None:
         _validate_extraction(plan, "plan", version)
     export_path = "plan.export_format" if plan.export_format not in {"JSON", "CSV"} else "plan.export_path"
     _apply(validate_export_path, plan.export_path, plan.export_format, path=export_path)
-    if version == 3:
-        _validate_v3_references(plan)
+    if version >= 3:
+        _validate_references(plan, version)
     # Se comparte la misma semántica progresiva de DERIVE/WHERE/SELECT/ORDER/LIMIT
     # con el front-end, manteniendo las reglas históricas cuando version=1.
     from src.processing_validation import validate_processing_plan

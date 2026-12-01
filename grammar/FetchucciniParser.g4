@@ -9,13 +9,17 @@ program
     ;
 
 query
-    : (fetchClause eachClause? extractClause | sourceBlock+ fromClause joinClause*)
+    : (fetchClause paginateClause? eachClause? extractClause | sourceBlock+ fromClause joinClause*)
       deriveClause? whereClause? groupByClause? aggregateClause? havingClause?
       selectClause? orderByClause? limitClause? exportClause
     ;
 
 sourceBlock
-    : KW_SOURCE name=ID LBRACE fetchClause eachClause? extractClause RBRACE
+    : KW_SOURCE name=ID LBRACE fetchClause paginateClause? eachClause? extractClause RBRACE
+    ;
+
+paginateClause
+    : KW_PAGINATE KW_NEXT selector=STRING KW_MAX maxPages=NUMBER
     ;
 
 fromClause

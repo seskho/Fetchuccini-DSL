@@ -142,7 +142,7 @@ def test_v1_uses_historical_reserved_identifiers_while_v2_uses_current_ones(alia
     assert caught.value.path == "plan.fields[0].alias"
 
 
-@pytest.mark.parametrize("version", [0, 4, 99, True, 2.0, "2", None, []])
+@pytest.mark.parametrize("version", [0, 5, 99, True, 2.0, "2", None, []])
 def test_unsupported_versions_are_controlled_ir02(version):
     document = plan_to_dict(extended_plan())
     document["ir_version"] = version

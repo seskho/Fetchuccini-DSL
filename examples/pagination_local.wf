@@ -1,0 +1,16 @@
+FETCH "https://example.com/catalogo/page-1.html"
+PAGINATE NEXT ".next a" MAX 3
+EACH ".producto"
+
+EXTRACT {
+    codigo: text FROM ".codigo" AS STRING,
+    nombre: text FROM ".nombre" AS STRING,
+    precio: text FROM ".precio" AS NUMBER
+}
+
+WHERE precio >= 15
+SELECT codigo, nombre, precio
+ORDER BY precio ASC
+LIMIT 3
+
+EXPORT AS CSV TO "paginacion/catalogo.csv";

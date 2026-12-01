@@ -250,7 +250,7 @@ class _ProcessingAnalyzer:
             self.error("S09", "OFFSET requiere LIMIT.", "plan.offset")
 
 
-def analyze_processing(plan, *, version=3, check_inferred=False):
+def analyze_processing(plan, *, version=4, check_inferred=False):
     """Valida los ámbitos y operaciones en su orden de procesamiento."""
     analysis = _ProcessingAnalyzer(plan, version, check_inferred)
     analysis.derive()
@@ -274,7 +274,7 @@ def analyze_processing(plan, *, version=3, check_inferred=False):
     )
 
 
-def validate_processing_plan(plan, *, version=3):
+def validate_processing_plan(plan, *, version=4):
     analysis = analyze_processing(plan, version=version, check_inferred=True)
     if analysis.issues:
         raise analysis.issues[0]

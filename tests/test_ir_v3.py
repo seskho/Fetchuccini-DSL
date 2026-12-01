@@ -175,7 +175,7 @@ def test_all_v3_plan_properties_are_required_and_forbidden_in_older_schemas(prop
             plan_from_dict(old)
 
 
-@pytest.mark.parametrize("version", [0, 4, 99, True, 3.0, "3", None])
+@pytest.mark.parametrize("version", [0, 5, 99, True, 3.0, "3", None])
 def test_unsupported_or_wrongly_typed_versions_remain_ir02(version):
     document = plan_to_dict(named())
     document["ir_version"] = version

@@ -13,7 +13,6 @@ from src.cli import main
 from src.compiler import compile_file
 from src.ir.serialization import export_plan, load_plan, plan_to_dict
 from src.runtime.execution_engine import execute_plan
-from src.runtime.http_client import RequestsHttpClient
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "tests/fixtures/catalogo_avanzado.html"
@@ -125,15 +124,15 @@ def test_new_diagnostic_fixtures_block_compilation_and_execution(file, tmp_path,
 
 
 @pytest.mark.integration
-def test_advanced_books_real_content_matches_query(tmp_path):
+def test_advanced_books_real_content_matches_query(tmp_path, run_live_query):
     compiled = compile_file(ROOT / "examples/books_advanced.wf")
     assert compiled.success, compiled.diagnostics
     fir = export_plan(compiled.plan, "books.fir.json", tmp_path)
     plan = load_plan(fir)
 
     # Misma página observada, expectativas calculadas desde los elementos originales.
-    html = RequestsHttpClient().fetch(plan.source_url)
-    products = BeautifulSoup(html, "html.parser").select("article.product_pod")
+    result, pages = run_live_query(plan, tmp_path)
+    products = BeautifulSoup(pages[0].html, "html.parser").select("article.product_pod")
     expected = []
     for product in products:
         title = product.select_one("h3 a").get("title")
@@ -143,7 +142,6 @@ def test_advanced_books_real_content_matches_query(tmp_path):
                              "oferta": round(price * .90, 2)})
     expected.sort(key=lambda row: row["oferta"])
 
-    result = execute_plan(plan, tmp_path, html=html)
     assert products and result.found_count == len(products)
     assert result.filtered_count == len(expected)
     assert result.records == expected[:10]

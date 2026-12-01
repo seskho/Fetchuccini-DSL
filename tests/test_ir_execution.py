@@ -55,7 +55,12 @@ def test_direct_and_loaded_fir_produce_identical_results(example, format, catalo
         {"categoria": "B", "registros": 2, "unidades": 5.0, "valor_total": 200.0},
         {"categoria": "A", "registros": 3, "unidades": 5.0, "valor_total": 50.0},
     ], ["encontrados: 5", "Grupos: 2", "LEFT JOIN inventario", "exportados: 2"]),
-], ids=["fir-v1", "fir-v2", "fir-v3"])
+    ("pagination_relational.wf", "pagination_relational/manifest.json", 4, "paginacion/resumen.json", [
+        {"categoria": "B", "cantidad": 2, "stock_total": 5.0, "valor_total": 200.0},
+        {"categoria": "A", "cantidad": 3, "stock_total": 5.0, "valor_total": 50.0},
+    ], ["encontrados: 5", "Grupos: 2", "LEFT JOIN inventario", "Páginas procesadas en productos: 2",
+        "Páginas procesadas en inventario: 2", "Total de páginas: 4", "Peticiones HTTP: 0", "exportados: 2"]),
+], ids=["fir-v1", "fir-v2", "fir-v3", "fir-v4"])
 def test_run_fir_without_source_or_antlr_in_an_independent_process(
     example, fixture, version, destination, expected, counts, tmp_path,
 ):
@@ -96,7 +101,9 @@ assert not any(name in sys.modules for name in forbidden)
 raise SystemExit(status)
 """
     fixtures = ROOT / "tests/fixtures"
-    if isinstance(fixture, dict):
+    if version == 4:
+        input_flags = ["--pages-manifest", str(fixtures / fixture)]
+    elif isinstance(fixture, dict):
         input_flags = [arg for name, path in fixture.items()
                        for arg in ("--source-html", f"{name}={fixtures / path}")]
     else:

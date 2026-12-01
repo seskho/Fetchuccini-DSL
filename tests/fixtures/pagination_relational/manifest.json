@@ -1,0 +1,9 @@
+{
+    "manifest_version": 1,
+    "pages": {
+        "https://example.com/productos/page-1.html": "productos/page-1.html",
+        "https://example.com/productos/page-2.html": "productos/page-2.html",
+        "https://example.com/inventario/page-1.html": "inventario/page-1.html",
+        "https://example.com/inventario/page-2.html": "inventario/page-2.html"
+    }
+}

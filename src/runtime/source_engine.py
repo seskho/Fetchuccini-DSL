@@ -1,13 +1,35 @@
 """Obtención y extracción por fuente, separadas del procesamiento relacional."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
-from src.ir.models import QualifiedIdentifier
+from src.domain_validation import DomainValidationError
+from src.ir.models import PaginationPlan, QualifiedIdentifier
+from src.pagination_validation import validate_pagination_config
 from src.scope_resolution import MAX_INTERMEDIATE_ROWS, MAX_SOURCES
 
 from .errors import FetchucciniRuntimeError
 from .extractor import extract_records
-from .http_client import RequestsHttpClient
+from .http_client import PageDocument, RequestsHttpClient, WebPageProvider
+from .navigation_budget import NavigationBudget
+from .pagination import PaginationTraversal
+
+
+@dataclass(frozen=True)
+class PageStatistics:
+    page_number: int
+    requested_url: str
+    final_url: str
+    records_extracted: int
+    byte_count: int
+
+
+@dataclass(frozen=True)
+class SourceNavigation:
+    initial_url: str
+    pages_processed: int
+    records_extracted: int
+    stop_reason: str
 
 
 def _check_sources(plan, html, source_html):
@@ -22,6 +44,8 @@ def _check_sources(plan, html, source_html):
         return
     if plan.source_url is not None or plan.each_selector is not None or plan.fields:
         raise FetchucciniRuntimeError("SOURCE no admite una extracción tradicional simultánea.", "R07")
+    if plan.pagination is not None:
+        raise FetchucciniRuntimeError("SOURCE no admite una paginación tradicional simultánea.", "R09")
     if html is not None:
         raise FetchucciniRuntimeError("SOURCE requiere source_html por nombre, no un único HTML.", "R07")
     names = [source.name for source in plan.sources]
@@ -56,36 +80,135 @@ def _check_sources(plan, html, source_html):
             raise FetchucciniRuntimeError("source_html recibe contenido HTML, no rutas ni otros objetos.", "R07")
 
 
-def obtain_sources(plan, *, http_client=None, html=None, source_html=None):
-    """Devuelve tablas por fuente y conteos; nunca interpreta contenido como ruta."""
+def _standalone_page(url, html):
+    if not isinstance(html, (str, bytes)):
+        raise FetchucciniRuntimeError("Se esperaba el contenido del documento HTML.", "R09")
+    size = len(html.encode("utf-8")) if isinstance(html, str) else len(html)
+    if size > 5 * 1024 * 1024:
+        raise FetchucciniRuntimeError("El documento supera el límite de 5 MiB.", "R10", url=url)
+    return PageDocument(url, url, html, size, 0)
+
+
+def _source_pages(name, source, provider, client, local_html, budget):
+    url = source.source_url
+    if provider is not None:
+        return PaginationTraversal(url, source.pagination, provider, budget=budget, source=name)
+
+    def single_page():
+        budget.consume_page()
+        if local_html is None:
+            try:
+                document = client.fetch(url)
+            except (OSError, ValueError) as error:
+                raise FetchucciniRuntimeError("No se pudo obtener el HTML.", "R01", url=url) from error
+        else:
+            document = local_html
+        page = _standalone_page(url, document)
+        budget.consume_local_bytes(page.byte_count)
+        yield page
+
+    return single_page()
+
+
+def _validate_pagination(sources, standalone):
+    for name, source in sources.items():
+        pagination = source.pagination
+        if pagination is None:
+            continue
+        if not isinstance(pagination, PaginationPlan):
+            raise FetchucciniRuntimeError("Configuración de PAGINATE inválida.", "R09", source=name)
+        try:
+            validate_pagination_config(pagination.next_selector, pagination.max_pages)
+        except DomainValidationError as error:
+            raise FetchucciniRuntimeError(str(error), "R09", source=name, line=pagination.line,
+                                         column=pagination.column) from error
+        if standalone:
+            raise FetchucciniRuntimeError("PAGINATE requiere un proveedor que identifique la URL efectiva. "
+                                         "Para HTML local, utilice --pages-manifest.", "R09", source=name,
+                                         line=pagination.line, column=pagination.column)
+
+
+def collect_sources(plan, budget, *, http_client=None, html=None, source_html=None,
+                    page_provider=None, allowed_origins=()):
+    """Obtiene y transforma cada página antes de resolver la siguiente."""
     _check_sources(plan, html, source_html)
-    client = http_client
+    if sum(value is not None for value in (html, source_html, page_provider)) > 1:
+        raise FetchucciniRuntimeError("Las modalidades de entrada de HTML son incompatibles.", "R09")
+    sources = {source.name: source for source in plan.sources} if plan.sources else {"FETCH": plan}
+    individual = html is not None or source_html is not None
+    if allowed_origins and (individual or page_provider is not None):
+        raise FetchucciniRuntimeError("La autorización de orígenes requiere un cliente HTTP real.", "R09")
+    if isinstance(page_provider, RequestsHttpClient):
+        page_provider = WebPageProvider(page_provider, budget)
+    if not individual and page_provider is None:
+        if http_client is None:
+            http_client = RequestsHttpClient()
+        if isinstance(http_client, RequestsHttpClient):
+            if allowed_origins:
+                http_client = http_client.with_allowed_origins(allowed_origins)
+            page_provider = WebPageProvider(http_client, budget)
+        elif allowed_origins:
+            raise FetchucciniRuntimeError("La autorización de orígenes requiere un cliente HTTP real.", "R09")
+        elif not callable(getattr(http_client, "fetch", None)):
+            page_provider = http_client
 
-    def obtain(url):
-        nonlocal client
-        if client is None:
-            client = RequestsHttpClient()
-        try:
-            return client.fetch(url)
-        except FetchucciniRuntimeError:
-            raise
-        except (OSError, ValueError) as error:
-            raise FetchucciniRuntimeError(f"No se pudo obtener el HTML: {error}", "R01") from error
+    _validate_pagination(sources, page_provider is None)
+    validate_initial = getattr(page_provider, "validate_initial_urls", None)
+    if validate_initial is not None:
+        for name, source in sources.items():
+            try:
+                validate_initial((source.source_url,))
+            except FetchucciniRuntimeError as error:
+                error.source = name
+                if error.page is None:
+                    error.page = 1
+                if error.url is None:
+                    error.url = source.source_url
+                raise
 
-    if not plan.sources:
-        document = html if html is not None else obtain(plan.source_url)
-        records = extract_records(plan, document)
-        return {"FETCH": records}, {"FETCH": len(records)}
-    tables = {}
-    for source in plan.sources:
+    tables, page_statistics, summaries = {}, {}, {}
+    for name, source in sources.items():
+        local_html = source_html[name] if source_html is not None else html
+        traversal = _source_pages(name, source, page_provider, http_client, local_html, budget)
+        records, statistics = [], []
+        current_url = source.source_url
         try:
-            document = source_html[source.name] if source_html is not None else obtain(source.source_url)
-            records = extract_records(source, document, max_records=MAX_INTERMEDIATE_ROWS)
+            for page in traversal:
+                current_url = page.final_url
+                remaining = budget.max_rows - budget.total_rows
+                legacy_limit = plan.sources and source.pagination is None and MAX_INTERMEDIATE_ROWS < remaining
+                rows = extract_records(source, page.html, max_records=MAX_INTERMEDIATE_ROWS if legacy_limit else remaining,
+                                       budget_error_code="R07" if legacy_limit else "R10")
+                budget.consume_rows(len(rows))
+                if isinstance(page_provider, WebPageProvider):
+                    budget.check_deadline()
+                statistics.append(PageStatistics(len(statistics) + 1, page.requested_url, page.final_url,
+                                                 len(rows), page.byte_count))
+                records.extend(rows)
         except FetchucciniRuntimeError as error:
-            error.source = source.name
+            error.source = name
+            if error.page is None:
+                error.page = len(statistics) + 1
+            if error.url is None:
+                error.url = current_url
+            if error.line is None and source.pagination is not None:
+                error.line = source.pagination.line
+                error.column = source.pagination.column
             raise
-        tables[source.name] = [
-            {f"{source.name}.{field.alias}": record[field.alias] for field in source.fields}
-            for record in records
-        ]
-    return tables, {name: len(records) for name, records in tables.items()}
+        if plan.sources:
+            for index, record in enumerate(records):
+                records[index] = {f"{name}.{field}": value for field, value in record.items()}
+        tables[name] = records
+        page_statistics[name] = tuple(statistics)
+        stop_reason = traversal.stop_reason if page_provider is not None else "single_page"
+        summaries[name] = SourceNavigation(source.source_url, len(statistics), len(records), stop_reason)
+    return tables, page_statistics, summaries
+
+
+def obtain_sources(plan, *, http_client=None, html=None, source_html=None, page_provider=None,
+                   navigation_budget=None):
+    """Conserva la interfaz de tablas y conteos de las fases anteriores."""
+    budget = navigation_budget if navigation_budget is not None else NavigationBudget()
+    tables, _, summaries = collect_sources(plan, budget, http_client=http_client, html=html,
+                                          source_html=source_html, page_provider=page_provider)
+    return tables, {name: summary.records_extracted for name, summary in summaries.items()}

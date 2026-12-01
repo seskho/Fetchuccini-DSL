@@ -1,0 +1,45 @@
+SOURCE productos {
+    FETCH "https://example.com/productos/page-1.html"
+    PAGINATE NEXT ".next a" MAX 3
+    EACH ".producto"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        nombre: text FROM ".nombre" AS STRING,
+        categoria: text FROM ".categoria" AS STRING,
+        precio: text FROM ".precio" AS NUMBER
+    }
+}
+
+SOURCE inventario {
+    FETCH "https://example.com/inventario/page-1.html"
+    PAGINATE NEXT ".next a" MAX 2
+    EACH ".item"
+    EXTRACT {
+        codigo: text FROM ".codigo" AS STRING,
+        stock: text FROM ".stock" AS NUMBER
+    }
+}
+
+FROM productos
+LEFT JOIN inventario ON productos.codigo == inventario.codigo
+
+DERIVE {
+    unidades: COALESCE(inventario.stock, 0),
+    valor: MUL(productos.precio, unidades)
+}
+
+WHERE productos.precio >= 10
+GROUP BY productos.categoria AS categoria
+
+AGGREGATE {
+    cantidad: COUNT(*),
+    stock_total: SUM(unidades),
+    valor_total: SUM(valor)
+}
+
+HAVING cantidad >= 2
+SELECT categoria, cantidad, stock_total, valor_total
+ORDER BY valor_total DESC
+LIMIT 10
+
+EXPORT AS JSON TO "paginacion/resumen.json";

@@ -6,15 +6,14 @@ from pathlib import Path
 import pytest
 
 from src.compiler import compile_file
-from src.runtime.execution_engine import execute_plan
 
 
 @pytest.mark.integration
-def test_books_to_scrape_real(tmp_path):
+def test_books_to_scrape_real(tmp_path, run_live_query):
     root = Path(__file__).resolve().parents[1]
     compiled = compile_file(root / "examples/books_demo.wf")
     assert compiled.success
-    result = execute_plan(compiled.plan, tmp_path)
+    result, _ = run_live_query(compiled.plan, tmp_path)
     assert result.found_count > 0
     assert result.filtered_count <= result.found_count
     assert result.exported_count == len(result.records)

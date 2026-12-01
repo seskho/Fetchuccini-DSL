@@ -53,7 +53,7 @@ def test_dots_stars_decimals_case_and_longest_match_are_distinct():
     assert [lexer.symbolicNames[item.type] for item in stream.tokens[:-1]] == [
         "KW_SOURCE", "ID", "ID", "ID", "DOT", "ID", "NUMBER", "DOT", "KW_COUNT", "LPAREN", "STAR", "RPAREN",
     ]
-    assert len(lexer.symbolicNames) - 3 == 76
+    assert len(lexer.symbolicNames) - 3 == 78
 
 
 @pytest.mark.parametrize("join", [
